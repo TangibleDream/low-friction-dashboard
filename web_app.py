@@ -9,6 +9,7 @@ from utils.board_etl import (
     delete_line,
     make_line_today,
     move_line_to_bottom,
+    normalize_task_lines,
     parse_tasks, 
     shift_line_to_tomorrow, 
     toggle_line_focus 
@@ -2014,7 +2015,6 @@ def add_task():
         sub_clean = sub.strip()
         if sub_clean:
             task_block.append(f"  * {sub_clean}")
-
     lines = TASK_FILE.read_text().splitlines()
     new_lines = []
     inserted = False
@@ -2029,6 +2029,7 @@ def add_task():
     if not inserted:
         new_lines.extend(task_block)
 
+    new_lines = normalize_task_lines(new_lines)
     TASK_FILE.write_text("\n".join(new_lines) + "\n")
     return jsonify({"status": "ok"})
 
@@ -2193,7 +2194,7 @@ def complete_subtask():
     parent_title = req_data.get("parent_title")
     subtask_text = req_data.get("subtask")
     preserve_subtasks = req_data.get("preserve_subtasks", True)
-
+    
     if not parent_title or not subtask_text or not TASK_FILE.exists():
         return jsonify({"status": "error"}), 400
 
@@ -2250,6 +2251,8 @@ def complete_subtask():
             new_lines.append("\n# Done")
         new_lines.append(completed_subtask_entry)
 
+    lines = normalize_task_lines(lines)
+    new_lines = normalize_task_lines(new_lines)
     TASK_FILE.write_text("\n".join(new_lines) + "\n")
     return jsonify({"status": "ok"})
 
@@ -2257,17 +2260,16 @@ def complete_subtask():
 def delete_task():
     req_data = request.get_json() or {}
     raw_line = req_data.get("raw_line")
-
+    
     if not raw_line or not TASK_FILE.exists():
         return jsonify({"status": "error"}), 400
-
     delete_line(str(TASK_FILE), raw_line)
     return jsonify({"status": "ok"})
 
 @app.route("/edit_task", methods=["POST"])
 def edit_task():
     req_data = request.get_json() or {}
-    old_raw = req_data.get("old_raw")
+    old_raw = req_data.get("old_raw") or req_data.get("old_raw_line")
     symbol = req_data.get("symbol", "*")
     description = req_data.get("description", "").strip()
     tags = req_data.get("tags", [])
@@ -2326,7 +2328,7 @@ def edit_task():
                 replacing = False
 
         new_lines.append(line)
-
+    new_lines = normalize_task_lines(new_lines)
     TASK_FILE.write_text("\n".join(new_lines) + "\n")
     return jsonify({"status": "ok"})
 
@@ -2362,6 +2364,7 @@ def make_today():
         else:
             new_lines.append(line)
 
+    new_lines = normalize_task_lines(new_lines)
     TASK_FILE.write_text("\n".join(new_lines) + "\n")
     return jsonify({"status": "ok"})
 
@@ -2399,6 +2402,7 @@ def shift_task():
         else:
             new_lines.append(line)
 
+    new_lines = normalize_task_lines(new_lines)
     TASK_FILE.write_text("\n".join(new_lines) + "\n")
     return jsonify({"status": "ok"})
 

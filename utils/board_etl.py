@@ -14,7 +14,6 @@ def complete_task(file_path: str, raw_line: str, preserve_subtasks: bool = True)
     path = Path(file_path)
     if not path.exists():
         return
-
     lines = path.read_text().splitlines()
     new_lines = []
     completed_block = []
@@ -144,7 +143,7 @@ def complete_task(file_path: str, raw_line: str, preserve_subtasks: bool = True)
         for item in completed_block:
             clean_item = re.sub(r'^(?:x\s*)+', '', item)
             final_lines.append(f"x {clean_item}")
-
+        final_lines = normalize_task_lines(final_lines)
         path.write_text("\n".join(final_lines) + "\n")
 
 def delete_line(file_path: str, raw_line: str) -> None:
@@ -169,7 +168,7 @@ def delete_line(file_path: str, raw_line: str) -> None:
                 deleting = False
 
         new_lines.append(line)
-
+    new_lines = normalize_task_lines(new_lines)
     path.write_text("\n".join(new_lines) + "\n")
 
 def get_next_month_date(base_date: datetime) -> datetime:
@@ -261,7 +260,12 @@ def move_line_to_bottom(file_path: str, raw_line: str) -> None:
         else:
             final_lines = new_lines + [""] + task_block
 
+        final_lines = normalize_task_lines(final_lines)
         path.write_text("\n".join(final_lines) + "\n")
+
+def normalize_task_lines(lines):
+    """Remove redundant blank lines while keeping # Done clean."""
+    return [line for line in lines if line.strip() != ""]
 
 def parse_date(content_str):
     if not content_str:
@@ -655,4 +659,6 @@ def toggle_line_focus(file_path: str, raw_line: str) -> None:
         else:
             new_lines.append(cleared_line)
 
+    new_lines = normalize_task_lines(new_lines)
     path.write_text("\n".join(new_lines) + "\n")
+    

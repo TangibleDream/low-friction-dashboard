@@ -12,7 +12,8 @@ from utils.board_etl import (
     normalize_task_lines,
     parse_tasks, 
     shift_line_to_tomorrow, 
-    toggle_line_focus 
+    toggle_line_focus,
+    uncomplete_task as etl_uncomplete_task 
 ) 
 from datetime import datetime, timedelta
 from utils.ics_utils import generate_task_ics
@@ -802,6 +803,21 @@ HTML_TEMPLATE = r"""
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ 
                             raw_line: taskBtn.getAttribute('data-raw')
+                        })
+                    });
+                    return;
+                }
+
+                const uncompleteBtn = e.target.closest('.btn-uncomplete-task');
+                if (uncompleteBtn) {
+                    const tooltip = bootstrap.Tooltip.getInstance(uncompleteBtn);
+                    if (tooltip) tooltip.hide();
+
+                    fetch('/uncomplete_task', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            item: uncompleteBtn.getAttribute('data-item')
                         })
                     });
                     return;
@@ -1896,8 +1912,15 @@ PARTIAL_TEMPLATE = """
                                     </div>
                                     <ul class="list-unstyled mb-0 ms-2">
                                         {% for item in day.tasks %}
-                                            <li class="text-muted text-decoration-line-through small py-1 border-bottom border-secondary-subtle">
-                                                ✓ {{ item | render_links | safe }}
+                                            <li class="d-flex justify-content-between align-items-center text-muted small py-1 border-bottom border-secondary-subtle gap-2">
+                                                <span class="text-decoration-line-through text-break">✓ {{ item | render_links | safe }}</span>
+                                                <button
+                                                    type="button"
+                                                    data-item="{{ item|forceescape }}"
+                                                    class="btn btn-sm btn-outline-warning py-0 px-2 btn-uncomplete-task flex-shrink-0"
+                                                    data-bs-toggle="tooltip"
+                                                    data-bs-placement="top"
+                                                    title="Return to active tasks">↩️</button>
                                             </li>
                                         {% endfor %}
                                     </ul>
@@ -2429,6 +2452,17 @@ def toggle_focus():
         return jsonify({"status": "error"}), 400
 
     toggle_line_focus(str(TASK_FILE), raw_line)
+    return jsonify({"status": "ok"})
+
+@app.route("/uncomplete_task", methods=["POST"])
+def uncomplete_task():
+    req_data = request.get_json() or {}
+    item_text = req_data.get("item")
+
+    if not item_text or not TASK_FILE.exists():
+        return jsonify({"status": "error", "message": "Missing item"}), 400
+
+    etl_uncomplete_task(str(TASK_FILE), item_text)
     return jsonify({"status": "ok"})
 
 if __name__ == "__main__":

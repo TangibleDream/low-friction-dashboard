@@ -661,4 +661,47 @@ def toggle_line_focus(file_path: str, raw_line: str) -> None:
 
     new_lines = normalize_task_lines(new_lines)
     path.write_text("\n".join(new_lines) + "\n")
-    
+
+def uncomplete_task(file_path: str, completed_text: str) -> None:
+    path = Path(file_path)
+    if not path.exists():
+        return
+
+    lines = path.read_text().splitlines()
+    target_clean = html.unescape(completed_text).strip()
+    restored_line = None
+    new_lines = []
+    in_done_section = False
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("# Done"):
+            in_done_section = True
+            new_lines.append(line)
+            continue
+
+        if in_done_section and restored_line is None:
+            candidate = re.sub(r'^(?:x\s*|✓\s*|\*\s*)+', '', stripped).strip()
+            if candidate.lower() == target_clean.lower():
+                # Ensure it has a valid active task prefix (*, !, or ?)
+                if candidate and candidate[0] in "!*?":
+                    restored_line = candidate
+                else:
+                    restored_line = f"* {candidate}"
+                continue
+
+        new_lines.append(line)
+
+    if restored_line:
+        done_idx = next(
+            (i for i, l in enumerate(new_lines) if l.strip().startswith("# Done")),
+            None
+        )
+        if done_idx is not None:
+            final_lines = new_lines[:done_idx] + [restored_line] + new_lines[done_idx:]
+        else:
+            final_lines = new_lines + [restored_line]
+
+        final_lines = normalize_task_lines(final_lines)
+        path.write_text("\n".join(final_lines) + "\n")
+            

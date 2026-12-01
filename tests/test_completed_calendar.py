@@ -33,14 +33,16 @@ def test_completed_calendar_groups_reverse_chronologically_with_counts(client):
 
     assert len(cal) == 2
     assert cal[0]["short_label"] == today.strftime("%B")
-    assert cal[0]["count"] == 3
+    expected_current_month_count = 3 if yesterday.month == today.month else 2
+    assert cal[0]["count"] == expected_current_month_count
     assert cal[0]["days"][0]["label"] == "Today"
     assert cal[0]["days"][0]["tasks"] == [
         f"{today.month}/{today.day} Today Second",
         f"{today.month}/{today.day} Today First",
     ]
     assert cal[1]["short_label"] == prev_month_day.strftime("%B")
-    assert cal[1]["count"] == 1
+    expected_prev_month_count = 1 if yesterday.month == today.month else 2
+    assert cal[1]["count"] == expected_prev_month_count
 
     res = test_client.get("/")
     html = res.get_data(as_text=True)

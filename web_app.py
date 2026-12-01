@@ -2338,9 +2338,11 @@ def edit_task():
     replacing = False
     target_clean = html.unescape(old_raw).strip()
 
+    matched = False
     for line in lines:
-        if line.strip().lower() == target_clean.lower():
+        if not matched and line.strip().lower() == target_clean.lower():
             replacing = True
+            matched = True
             new_lines.extend(new_block)
             continue
 

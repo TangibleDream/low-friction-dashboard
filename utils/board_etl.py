@@ -122,7 +122,16 @@ def complete_task(file_path: str, raw_line: str, preserve_subtasks: bool = True)
             )
         else:
             recurring_line = insert_date_at_front(recurring_line, next_date_str)
-        
+
+        if recurring_block:
+            active_upper = [
+                l.strip().lower() for l in new_lines
+                if not l.strip().startswith("# Done")
+            ]
+            recurring_block = [
+                r for r in recurring_block
+                if r.strip().lower() not in active_upper
+            ]
         recurring_block.append(recurring_line)
 
     if completed_block:
@@ -156,9 +165,11 @@ def delete_line(file_path: str, raw_line: str) -> None:
     deleting = False
     target_clean = raw_line.strip()
 
+    matched = False
     for line in lines:
-        if line.strip() == target_clean:
+        if not matched and line.strip() == target_clean:
             deleting = True
+            matched = True
             continue
 
         if deleting:
@@ -264,8 +275,42 @@ def move_line_to_bottom(file_path: str, raw_line: str) -> None:
         path.write_text("\n".join(final_lines) + "\n")
 
 def normalize_task_lines(lines):
-    """Remove redundant blank lines while keeping # Done clean."""
-    return [line for line in lines if line.strip() != ""]
+    """Remove blank lines and deduplicate identical active task blocks above # Done."""
+    cleaned = []
+    seen_active = set()
+    in_done = False
+    skip_subtasks = False
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+
+        if stripped.startswith("# Done"):
+            in_done = True
+            skip_subtasks = False
+            cleaned.append(line.rstrip())
+            continue
+
+        if in_done:
+            cleaned.append(line.rstrip())
+            continue
+
+        # Active section: top-level task line
+        if not (line.startswith(" ") or line.startswith("\t")):
+            skip_subtasks = False
+            key = re.sub(r'\s*#focus\b', '', stripped, flags=re.IGNORECASE).lower()
+            if key in seen_active:
+                skip_subtasks = True
+                continue
+            seen_active.add(key)
+            cleaned.append(line.rstrip())
+        else:
+            # Indented subtask line
+            if not skip_subtasks:
+                cleaned.append(line.rstrip())
+
+    return cleaned
 
 def parse_date(content_str):
     if not content_str:
@@ -681,13 +726,15 @@ def uncomplete_task(file_path: str, completed_text: str) -> None:
             continue
 
         if in_done_section and restored_line is None:
-            candidate = re.sub(r'^(?:x\s*|✓\s*|\*\s*)+', '', stripped).strip()
-            if candidate.lower() == target_clean.lower():
-                # Ensure it has a valid active task prefix (*, !, or ?)
-                if candidate and candidate[0] in "!*?":
-                    restored_line = candidate
+            candidate_body = re.sub(r'^(?:x\s*|✓\s*|[!*?]\s*)+', '', stripped).strip()
+            target_body = re.sub(r'^(?:x\s*|✓\s*|[!*?]\s*)+', '', target_clean).strip()
+            if candidate_body.lower() == target_body.lower():
+                # Preserve original symbol if present in the # Done line
+                raw_no_x = re.sub(r'^(?:x\s*|✓\s*)+', '', stripped).strip()
+                if raw_no_x and raw_no_x[0] in "!*?":
+                    restored_line = raw_no_x
                 else:
-                    restored_line = f"* {candidate}"
+                    restored_line = f"* {raw_no_x}"
                 continue
 
         new_lines.append(line)
@@ -695,13 +742,35 @@ def uncomplete_task(file_path: str, completed_text: str) -> None:
     if restored_line:
         done_idx = next(
             (i for i, l in enumerate(new_lines) if l.strip().startswith("# Done")),
-            None
+            len(new_lines)
         )
-        if done_idx is not None:
-            final_lines = new_lines[:done_idx] + [restored_line] + new_lines[done_idx:]
-        else:
-            final_lines = new_lines + [restored_line]
+        active_lines = new_lines[:done_idx]
+        done_lines = new_lines[done_idx:]
 
-        final_lines = normalize_task_lines(final_lines)
+        # Strip date & #focus to compare task identity for recurring tasks
+        def task_signature(line_str: str) -> str:
+            s = re.sub(r'^[!*?]\s*', '', line_str.strip())
+            s = re.sub(r'^(?<!\d:)\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b(?!\:\d{2})\s*', '', s)
+            s = re.sub(r'\s*#focus\b', '', s, flags=re.IGNORECASE)
+            return re.sub(r'\s+', ' ', s).strip().lower()
+
+        is_recurring = bool(re.search(
+            r'#(?:daily|weekdays|monthly|\d+-days?|not-(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:1st|2nd|3rd|4th|5th)-(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b',
+            restored_line,
+            re.IGNORECASE
+        ))
+
+        if is_recurring:
+            sig = task_signature(restored_line)
+            # Remove the auto-spawned future copy so undoing doesn't leave two copies
+            active_lines = [
+                l for l in active_lines
+                if task_signature(l) != sig
+            ]
+
+        if not any(l.strip().lower() == restored_line.strip().lower() for l in active_lines):
+            active_lines.append(restored_line)
+
+        final_lines = normalize_task_lines(active_lines + done_lines)
         path.write_text("\n".join(final_lines) + "\n")
             

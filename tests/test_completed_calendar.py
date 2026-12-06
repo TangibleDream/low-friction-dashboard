@@ -78,7 +78,7 @@ def test_undated_subtasks_inherit_preceding_done_date(tmp_path):
 
     test_file.write_text(
         "# Done\n"
-        f"x 11/{older.day} Guitar Practice #preserve_subtasks\n"
+        f"x {older.month}/{older.day} Guitar Practice #preserve_subtasks\n"
         "x Sound Of Silence vs She's Got a Way\n"
         "✓ Tereza\n"
         f"x {today.month}/{today.day} Brush Teeth #daily\n"

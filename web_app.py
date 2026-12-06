@@ -11,7 +11,8 @@ from utils.board_etl import (
     move_line_to_bottom,
     normalize_task_lines,
     parse_tasks, 
-    shift_line_to_tomorrow, 
+    shift_line_to_tomorrow,
+    shift_task_with_fib_capacity, 
     toggle_line_focus,
     uncomplete_task as etl_uncomplete_task 
 ) 
@@ -185,6 +186,16 @@ HTML_TEMPLATE = r"""
             </div>
         </header>
 
+        <div id="shift-ribbon-container" class="mb-3" style="display: none;">
+            <div id="shift-ribbon" class="alert alert-info d-flex justify-content-between align-items-center py-2 px-3 mb-0 shadow-sm border-info" role="alert">
+                <div class="d-flex align-items-center gap-2">
+                    <span>📅</span>
+                    <strong id="shift-ribbon-text"></strong>
+                </div>
+                <button type="button" class="btn-close btn-sm" aria-label="Close" onclick="hideShiftRibbon()"></button>
+            </div>
+        </div>
+
         <div id="dashboard-content">
             {% include 'board_partial.html' %}
         </div>
@@ -272,6 +283,25 @@ HTML_TEMPLATE = r"""
             updateTimeBadgeProximity();
             setInterval(updateTimeBadgeProximity, 30000);
         });
+
+        let shiftRibbonTimer = null;
+
+        function showShiftRibbon(message) {
+            const container = document.getElementById('shift-ribbon-container');
+            const textEl = document.getElementById('shift-ribbon-text');
+            if (!container || !textEl) return;
+
+            textEl.textContent = message;
+            container.style.display = 'block';
+
+            if (shiftRibbonTimer) clearTimeout(shiftRibbonTimer);
+            shiftRibbonTimer = setTimeout(hideShiftRibbon, 6000);
+        }
+
+        function hideShiftRibbon() {
+            const container = document.getElementById('shift-ribbon-container');
+            if (container) container.style.display = 'none';
+        }
 
         document.addEventListener('shown.bs.modal', function(e) {
             if (e.target && e.target.id === 'addTaskModal') {
@@ -774,10 +804,17 @@ HTML_TEMPLATE = r"""
             if (e.target.closest('button')) {
                 const shiftBtn = e.target.closest('.btn-shift-task');
                 if (shiftBtn) {
+                    shiftBtn.disabled = true;
                     fetch('/shift_task', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ raw_line: shiftBtn.getAttribute('data-raw') })
+                    })
+                    .then(res => res.json())
+                    .then(data => {
+                        if (data && data.message) {
+                            showShiftRibbon(data.message);
+                        }
                     });
                     return;
                 }
@@ -2418,18 +2455,26 @@ def shift_task():
     if not raw_line or not TASK_FILE.exists():
         return jsonify({"status": "error"}), 400
 
+    shift_result = shift_task_with_fib_capacity(str(TASK_FILE), raw_line)
     lines = TASK_FILE.read_text().splitlines()
     new_lines = []
+    shifted = False
 
     for line in lines:
-        if line.strip() == raw_line.strip():
-            new_lines.append(shift_line_to_tomorrow(line))
+        if not shifted and line.strip() == raw_line.strip():
+            new_lines.append(shift_result["updated_line"])
+            shifted = True
         else:
             new_lines.append(line)
 
     new_lines = normalize_task_lines(new_lines)
     TASK_FILE.write_text("\n".join(new_lines) + "\n")
-    return jsonify({"status": "ok"})
+    return jsonify({
+        "status": "ok",
+        "days_moved": shift_result["days_moved"],
+        "target_date": shift_result["target_date"],
+        "message": shift_result["message"],
+    })
 
 @app.route("/stream")
 def stream():

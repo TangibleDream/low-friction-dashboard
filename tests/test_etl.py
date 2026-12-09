@@ -76,7 +76,10 @@ def test_complete_monthly_task(tmp_path):
     today_str = f"{now.month}/{now.day}"
     
     next_month_dt = get_next_month_date(now)
-    expected_next_str = f"{next_month_dt.month}/{next_month_dt.day}"
+    if next_month_dt.year != now.year:
+        expected_next_str = f"{next_month_dt.month}/{next_month_dt.day}/{str(next_month_dt.year)[-2:]}"
+    else:
+        expected_next_str = f"{next_month_dt.month}/{next_month_dt.day}"
 
     task_file = tmp_path / "tasks.txt"
     task_file.write_text(f"* {today_str} Pay mortgage #Monthly #focus\n\n# Done\n")

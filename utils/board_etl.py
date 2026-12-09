@@ -110,12 +110,15 @@ def complete_task(file_path: str, raw_line: str, preserve_subtasks: bool = True)
 
     recurring_block = []
     if next_dt is not None and completed_block:
-        next_date_str = f"{next_dt.month}/{next_dt.day}"
+        if next_dt.year != now.year:
+            next_date_str = f"{next_dt.month}/{next_dt.day}/{str(next_dt.year)[-2:]}"
+        else:
+            next_date_str = f"{next_dt.month}/{next_dt.day}"
 
         recurring_line = clean_target
-        if re.search(r'(?<!\d:)\b(\d{1,2}/\d{1,2})\b(?!\:\d{2})', recurring_line):
+        if re.search(r'(?<!\d:)\b(\d{1,2}/\d{1,2}(?:/\d{2,4})?)\b(?!\:\d{2})', recurring_line):
             recurring_line = re.sub(
-                r'(?<!\d:)\b\d{1,2}/\d{1,2}\b(?!\:\d{2})', 
+                r'(?<!\d:)\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b(?!\:\d{2})', 
                 next_date_str, 
                 recurring_line, 
                 count=1
@@ -316,22 +319,17 @@ def parse_date(content_str):
     if not content_str:
         return None
     
-    match = re.search(r'(?<!\d:)(?<!\d\s)\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?(?=$|\s|[,;)])', content_str)
-    if match:
-        month = int(match.group(1))
-        day = int(match.group(2))
-        year_str = match.group(3)
-        now = datetime.now()
-        if year_str:
-            target_year = 2000 + int(year_str) if len(year_str) == 2 else int(year_str)
+    date_match = re.search(r'(?<!\d:)\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b(?!\:\d{2})', content_str)
+    if date_match:
+        month, day = int(date_match.group(1)), int(date_match.group(2))
+        year_part = date_match.group(3)
+        if year_part:
+            year = int(year_part)
+            if year < 100:
+                year += 2000
         else:
-            target_year = now.year
-            if now.month == 12 and month == 1:
-                target_year += 1
-        try:
-            return datetime(target_year, month, day)
-        except ValueError:
-            return None
+            year = datetime.now().year
+        return datetime(year, month, day)
     return None
 
 def parse_line_ord(raw_line: str) -> float:

@@ -182,128 +182,6 @@ def delete_line(file_path: str, raw_line: str) -> None:
     new_lines = normalize_task_lines(new_lines)
     path.write_text("\n".join(new_lines) + "\n")
 
-def get_last_week_daily_fib_avg(file_path: str, reference_dt: datetime = None) -> float:
-    """
-    Calculates last closed week's (Mon-Sun) average daily completed Fibonacci points.
-    """
-    path = Path(file_path)
-    if not path.exists():
-        return 0.0
-
-    now = reference_dt or datetime.now()
-    today = now.date()
-    days_since_sunday = (today.weekday() + 1) % 7
-    last_closed_sunday = today - timedelta(days=days_since_sunday)
-    last_week_monday = last_closed_sunday - timedelta(days=6)
-
-    in_done_section = False
-    last_seen_done_date = None
-    weekly_total = 0.0
-
-    for line in path.read_text().splitlines():
-        stripped = line.strip()
-        if stripped.startswith("# Done"):
-            in_done_section = True
-            continue
-        elif stripped.startswith("#") and in_done_section:
-            in_done_section = False
-
-        if in_done_section or stripped.startswith("x ") or stripped.startswith("✓ "):
-            clean_done = re.sub(r'^(?:x\s*|✓\s*|\*\s*)+', '', stripped).strip()
-            leading_date_match = re.match(
-                r'^(?:[!*?]\s*)?(\d{1,2}/\d{1,2}(?:/\d{2,4})?)(?=$|\s)',
-                clean_done
-            )
-            done_dt = parse_date(leading_date_match.group(1)) if leading_date_match else None
-            if done_dt:
-                done_date = done_dt.date()
-                if not re.search(r'\b\d{1,2}/\d{1,2}/\d{2,4}\b', leading_date_match.group(1)) and done_date > today:
-                    try:
-                        done_date = done_date.replace(year=done_date.year - 1)
-                    except ValueError:
-                        done_date = today
-                last_seen_done_date = done_date
-            else:
-                done_date = last_seen_done_date if last_seen_done_date is not None else today
-
-            fib_match = re.search(r'#fib:(\d+(?:\.\d+)?)', clean_done, re.IGNORECASE)
-            if fib_match and last_week_monday <= done_date <= last_closed_sunday:
-                weekly_total += float(fib_match.group(1))
-
-    return weekly_total / 7.0
-
-def shift_task_with_fib_capacity(file_path: str, raw_line: str, reference_dt: datetime = None) -> dict:
-    """
-    Shifts a task forward starting at tomorrow. If adding the task's #fib score
-    pushes a day's total above (last_week_daily_avg * 1.1), advances to the next
-    day until a day with enough capacity is found.
-    """
-    path = Path(file_path)
-    now = reference_dt or datetime.now()
-    today = now.date()
-    tomorrow = today + timedelta(days=1)
-
-    target_clean = html.unescape(raw_line).strip()
-    fib_match = re.search(r'#fib:(\d+(?:\.\d+)?)', target_clean, re.IGNORECASE)
-    task_fib = float(fib_match.group(1)) if fib_match else 0.0
-
-    daily_avg = get_last_week_daily_fib_avg(file_path, reference_dt=now)
-    daily_cap = daily_avg * 1.1
-
-    # Sum scheduled #fib points per future date across active tasks
-    fib_by_date = {}
-    if path.exists():
-        for line in path.read_text().splitlines():
-            stripped = line.strip()
-            if not stripped:
-                continue
-            if stripped.startswith("# Done"):
-                break
-            if line.startswith(" ") or line.startswith("\t") or stripped.startswith("#"):
-                continue
-            if stripped == target_clean:
-                continue
-
-            dt = parse_date(stripped)
-            if dt and dt.date() >= tomorrow:
-                line_fib_match = re.search(r'#fib:(\d+(?:\.\d+)?)', stripped, re.IGNORECASE)
-                if line_fib_match:
-                    d = dt.date()
-                    fib_by_date[d] = fib_by_date.get(d, 0.0) + float(line_fib_match.group(1))
-
-    candidate_date = tomorrow
-    if task_fib > 0 and daily_cap > 0:
-        for _ in range(365):
-            existing_fib = fib_by_date.get(candidate_date, 0.0)
-            if existing_fib + task_fib <= daily_cap + 1e-9:
-                break
-            candidate_date += timedelta(days=1)
-
-    days_moved = (candidate_date - today).days
-    if candidate_date.year != today.year:
-        new_date_str = f"{candidate_date.month}/{candidate_date.day}/{str(candidate_date.year)[-2:]}"
-    else:
-        new_date_str = f"{candidate_date.month}/{candidate_date.day}"
-
-    # Replace existing leading date or insert date after symbol
-    date_match = re.search(r'(?<!\d:)\b(\d{1,2}/\d{1,2}(?:/\d{2,4})?)\b(?!\:\d{2})', raw_line)
-    if date_match:
-        updated_line = raw_line[:date_match.start(1)] + new_date_str + raw_line[date_match.end(1):]
-    else:
-        updated_line = insert_date_at_front(raw_line, new_date_str)
-
-    if days_moved == 1:
-        message = "The task was moved to tomorrow"
-    else:
-        message = f"The task was moved {days_moved} days forward to {new_date_str}"
-
-    return {
-        "updated_line": updated_line,
-        "days_moved": days_moved,
-        "target_date": new_date_str,
-        "message": message,
-    }
-
 def get_next_month_date(base_date: datetime) -> datetime:
     """Calculates the same calendar day in the following month (handling month-end overflows)."""
     month = base_date.month % 12 + 1
@@ -637,6 +515,33 @@ def parse_tasks(file_path: str):
     # Sort tasks according to priority -> focus -> #ord hierarchy
     today_tasks = sort_task_list(today_tasks)
     future_tasks = sort_future_tasks(future_tasks)
+    # Calculate total scheduled Fibonacci per future date and mark the first task of each day
+    future_fib_by_date = {}
+    for task in future_tasks:
+        p_dt = task.get("parsed_date")
+        if not p_dt:
+            continue
+        day_key = p_dt.date()
+        fib_val = float(task["fib_score"]) if task.get("fib_score") is not None else 0.0
+        future_fib_by_date[day_key] = future_fib_by_date.get(day_key, 0.0) + fib_val
+
+    seen_future_days = set()
+    for task in future_tasks:
+        p_dt = task.get("parsed_date")
+        if not p_dt:
+            task["is_first_of_day"] = False
+            task["day_total_fib"] = 0
+            continue
+
+        day_key = p_dt.date()
+        if day_key not in seen_future_days:
+            seen_future_days.add(day_key)
+            task["is_first_of_day"] = True
+            total_val = future_fib_by_date.get(day_key, 0.0)
+            task["day_total_fib"] = int(total_val) if total_val.is_integer() else round(total_val, 1)
+        else:
+            task["is_first_of_day"] = False
+            task["day_total_fib"] = 0
 
     # Inside parse_tasks() in utils/board_etl.py:
 
@@ -803,6 +708,130 @@ def shift_line_to_tomorrow(raw_line: str) -> str:
             
     tomorrow_str = f"{tomorrow_date.month}/{tomorrow_date.day}"
     return f"{raw_line.strip()} {tomorrow_str}"
+
+def get_last_week_daily_fib_avg(file_path: str, reference_dt: datetime = None) -> float:
+    """
+    Calculates last closed week's (Mon-Sun) average daily completed Fibonacci points.
+    """
+    path = Path(file_path)
+    if not path.exists():
+        return 0.0
+
+    now = reference_dt or datetime.now()
+    today = now.date()
+    days_since_sunday = (today.weekday() + 1) % 7
+    last_closed_sunday = today - timedelta(days=days_since_sunday)
+    last_week_monday = last_closed_sunday - timedelta(days=6)
+
+    in_done_section = False
+    last_seen_done_date = None
+    weekly_total = 0.0
+
+    for line in path.read_text().splitlines():
+        stripped = line.strip()
+        if stripped.startswith("# Done"):
+            in_done_section = True
+            continue
+        elif stripped.startswith("#") and in_done_section:
+            in_done_section = False
+
+        if in_done_section or stripped.startswith("x ") or stripped.startswith("✓ "):
+            clean_done = re.sub(r'^(?:x\s*|✓\s*|\*\s*)+', '', stripped).strip()
+            leading_date_match = re.match(
+                r'^(?:[!*?]\s*)?(\d{1,2}/\d{1,2}(?:/\d{2,4})?)(?=$|\s)',
+                clean_done
+            )
+            done_dt = parse_date(leading_date_match.group(1)) if leading_date_match else None
+            if done_dt:
+                done_date = done_dt.date()
+                if not re.search(r'\b\d{1,2}/\d{1,2}/\d{2,4}\b', leading_date_match.group(1)) and done_date > today:
+                    try:
+                        done_date = done_date.replace(year=done_date.year - 1)
+                    except ValueError:
+                        done_date = today
+                last_seen_done_date = done_date
+            else:
+                done_date = last_seen_done_date if last_seen_done_date is not None else today
+
+            fib_match = re.search(r'#fib:(\d+(?:\.\d+)?)', clean_done, re.IGNORECASE)
+            if fib_match and last_week_monday <= done_date <= last_closed_sunday:
+                weekly_total += float(fib_match.group(1))
+
+    return weekly_total / 7.0
+
+def shift_task_with_fib_capacity(file_path: str, raw_line: str, reference_dt: datetime = None) -> dict:
+    """
+    Shifts a task forward starting at tomorrow. If adding the task's #fib score
+    pushes a day's total above (last_week_daily_avg * 1.1), advances to the next
+    day until a day with enough capacity is found.
+    """
+    path = Path(file_path)
+    now = reference_dt or datetime.now()
+    today = now.date()
+    tomorrow = today + timedelta(days=1)
+
+    target_clean = html.unescape(raw_line).strip()
+    fib_match = re.search(r'#fib:(\d+(?:\.\d+)?)', target_clean, re.IGNORECASE)
+    task_fib = float(fib_match.group(1)) if fib_match else 0.0
+
+    daily_avg = get_last_week_daily_fib_avg(file_path, reference_dt=now)
+    daily_cap = daily_avg * 1.1
+
+    fib_by_date = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("# Done"):
+                break
+            if line.startswith(" ") or line.startswith("\t") or stripped.startswith("#"):
+                continue
+            if stripped == target_clean:
+                continue
+
+            dt = parse_date(stripped)
+            if dt and dt.date() >= tomorrow:
+                line_fib_match = re.search(r'#fib:(\d+(?:\.\d+)?)', stripped, re.IGNORECASE)
+                if line_fib_match:
+                    d = dt.date()
+                    fib_by_date[d] = fib_by_date.get(d, 0.0) + float(line_fib_match.group(1))
+
+    candidate_date = tomorrow
+    if task_fib > 0 and daily_cap > 0:
+        for _ in range(365):
+            existing_fib = fib_by_date.get(candidate_date, 0.0)
+            if existing_fib + task_fib <= daily_cap + 1e-9:
+                break
+            candidate_date += timedelta(days=1)
+
+    days_moved = (candidate_date - today).days
+    if candidate_date.year != today.year:
+        new_date_str = f"{candidate_date.month}/{candidate_date.day}/{str(candidate_date.year)[-2:]}"
+    else:
+        new_date_str = f"{candidate_date.month}/{candidate_date.day}"
+
+    date_match = re.search(r'(?<!\d:)\b(\d{1,2}/\d{1,2}(?:/\d{2,4})?)\b(?!\:\d{2})', raw_line)
+    if date_match:
+        updated_line = raw_line[:date_match.start(1)] + new_date_str + raw_line[date_match.end(1):]
+    else:
+        stripped = raw_line.strip()
+        if stripped and stripped[0] in "!*?":
+            updated_line = f"{stripped[0]} {new_date_str} {stripped[1:].strip()}"
+        else:
+            updated_line = f"{new_date_str} {stripped}"
+
+    if days_moved == 1:
+        message = "The task was moved to tomorrow"
+    else:
+        message = f"The task was moved {days_moved} days forward to {new_date_str}"
+
+    return {
+        "updated_line": updated_line,
+        "days_moved": days_moved,
+        "target_date": new_date_str,
+        "message": message,
+    }
 
 def toggle_line_focus(file_path: str, raw_line: str) -> None:
     path = Path(file_path)

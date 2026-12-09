@@ -1777,10 +1777,14 @@ PARTIAL_TEMPLATE = """
     <div class="card-body p-0">
         <ul class="list-group list-group-flush border-bottom border-secondary">
             {% for t in data.future[:3] %}
-                <li class="list-group-item bg-transparent text-light border-secondary d-flex justify-content-between align-items-center gap-3">
+                <li class="list-group-item {% if t.is_first_of_day %}border-start border-4 border-info text-light{% else %}bg-transparent text-light{% endif %} border-secondary d-flex justify-content-between align-items-center gap-3"
+                    {% if t.is_first_of_day %}style="background-color: rgba(13, 202, 240, 0.08);"{% endif %}>
                     <div class="text-truncate flex-grow-1 min-w-0">
                         <span class="badge bg-info text-dark me-2">{{ t.time }}</span>
-                        <span class="fw-semibold">{{ t.title | render_links | safe }}</span>
+                        {% if t.is_first_of_day %}
+                            <span class="badge text-light border border-info-subtle me-2" style="background-color: #6b21a8;" title="Total Fibonacci scheduled for this day">⚡ Day Total: {{ t.day_total_fib }}</span>
+                        {% endif %}
+                        <span class="fw-semibold {% if t.is_first_of_day %}text-info{% endif %}">{{ t.title | render_links | safe }}</span>
                         {% if t.contexts %}<span class="badge bg-secondary ms-2">@{{ t.contexts[0] }}</span>{% endif %}
                         {% for tag in t.tags %}
                             {% if tag != 'focus' and tag != 'preserve_subtasks' and not tag.startswith('fib:') %}
@@ -1812,10 +1816,14 @@ PARTIAL_TEMPLATE = """
         <div class="collapse" id="futureCollapse">
             <ul class="list-group list-group-flush">
                 {% for t in data.future[3:] %}
-                    <li class="list-group-item bg-transparent text-muted border-secondary d-flex justify-content-between align-items-center gap-3">
+                    <li class="list-group-item {% if t.is_first_of_day %}border-start border-4 border-info text-light{% else %}bg-transparent text-muted{% endif %} border-secondary d-flex justify-content-between align-items-center gap-3"
+                        {% if t.is_first_of_day %}style="background-color: rgba(13, 202, 240, 0.08);"{% endif %}>
                         <div class="text-truncate flex-grow-1 min-w-0">
-                            <span class="badge bg-secondary me-2">{{ t.time }}</span>
-                            <span>{{ t.title | render_links | safe }}</span>
+                            <span class="badge {% if t.is_first_of_day %}bg-info text-dark{% else %}bg-secondary{% endif %} me-2">{{ t.time }}</span>
+                            {% if t.is_first_of_day %}
+                                <span class="badge text-light border border-info-subtle me-2" style="background-color: #6b21a8;" title="Total Fibonacci scheduled for this day">⚡ Day Total: {{ t.day_total_fib }}</span>
+                            {% endif %}
+                            <span class="{% if t.is_first_of_day %}fw-semibold text-info{% endif %}">{{ t.title | render_links | safe }}</span>
                             {% if t.contexts %}<span class="badge bg-secondary ms-2">@{{ t.contexts[0] }}</span>{% endif %}
                             {% for tag in t.tags %}
                                 {% if tag != 'focus' and tag != 'preserve_subtasks' and not tag.startswith('fib:') %}

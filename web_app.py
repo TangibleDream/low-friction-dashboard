@@ -963,11 +963,18 @@ HTML_TEMPLATE = r"""
                 const tagsEl = document.getElementById('edit-task-tags-input');
                 const editFibEl = document.getElementById('edit-task-fib-score');
                 const editPreserveEl = document.getElementById('edit-task-preserve-subtasks');
-
                 const tagsList = (editBtn.getAttribute('data-tags') || '').split(/\s+/);
-                
                 const fibTag = tagsList.find(t => t.toLowerCase().startsWith('fib:'));
-
+                const editMotiveEl = document.getElementById('edit-task-motive');
+                const editMotiveCollapseEl = document.getElementById('editMotiveCollapse');
+                if (editMotiveEl) {
+                    const motiveVal = editBtn.getAttribute('data-motive') || '';
+                    editMotiveEl.value = motiveVal;
+                    if (editMotiveCollapseEl) {
+                        const bsCollapse = bootstrap.Collapse.getOrCreateInstance(editMotiveCollapseEl, { toggle: false });
+                        motiveVal.trim() ? bsCollapse.show() : bsCollapse.hide();
+                    }
+                }
                 if (editFibEl) {
                     editFibEl.value = fibTag ? fibTag.split(':')[1] : '';
                 }
@@ -1073,6 +1080,7 @@ HTML_TEMPLATE = r"""
                 const rawTags = document.getElementById('task-tags-input').value.trim();
                 const fibScore = document.getElementById('task-fib-score').value;
                 const preserveSubtasks = document.getElementById('task-preserve-subtasks')?.checked;
+                const motive = (document.getElementById('task-motive')?.value || '').trim();
 
                 if (!description) {
                     document.getElementById('task-desc').classList.add('is-invalid');
@@ -1090,7 +1098,7 @@ HTML_TEMPLATE = r"""
                 fetch('/add_task', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ date: dateVal, time: timeVal, symbol, description, tags, subtasks })
+                    body: JSON.stringify({ date: dateVal, time: timeVal, symbol, description, tags, motive, subtasks })
                 }).then(res => {
                     if (res.ok) {
                         const modalEl = document.getElementById('addTaskModal');
@@ -1157,6 +1165,7 @@ HTML_TEMPLATE = r"""
                 const rawTags = document.getElementById('edit-task-tags-input').value.trim();
                 const fibScore = document.getElementById('edit-task-fib-score').value;
                 const preserveSubtasks = document.getElementById('edit-task-preserve-subtasks')?.checked;
+                const motive = (document.getElementById('edit-task-motive')?.value || '').trim();
 
                 if (!description) {
                     document.getElementById('edit-task-desc').classList.add('is-invalid');
@@ -1182,6 +1191,7 @@ HTML_TEMPLATE = r"""
                         symbol: symbol, 
                         description: description, 
                         tags: tags, 
+                        motive: motive,
                         subtasks: subtasks 
                     })
                 }).then(res => {
@@ -1256,6 +1266,23 @@ HTML_TEMPLATE = r"""
                                     <option value="8">8 pts</option>
                                     <option value="13">13 pts</option>
                                 </select>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <button class="btn btn-sm btn-outline-warning w-100 d-flex justify-content-between align-items-center"
+                                    type="button"
+                                    data-bs-toggle="collapse"
+                                    data-bs-target="#addMotiveCollapse"
+                                    aria-expanded="false"
+                                    aria-controls="addMotiveCollapse">
+                                <span>💡 Task Motive / Why (Optional)</span>
+                                <span class="small text-muted">▾</span>
+                            </button>
+                            <div class="collapse mt-2" id="addMotiveCollapse">
+                                <textarea class="form-control bg-dark text-light border-warning"
+                                        id="task-motive"
+                                        rows="3"
+                                        placeholder="Why does this matter? Write a note to future-you when motivation dips..."></textarea>
                             </div>
                         </div>
 
@@ -1352,6 +1379,24 @@ HTML_TEMPLATE = r"""
                                         <option value="13">13 pts</option>
                                     </select>
                                 </div>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <button class="btn btn-sm btn-outline-warning w-100 d-flex justify-content-between align-items-center"
+                                    type="button"
+                                    data-bs-toggle="collapse"
+                                    data-bs-target="#editMotiveCollapse"
+                                    aria-expanded="false"
+                                    aria-controls="editMotiveCollapse">
+                                <span>💡 Task Motive / Why (Optional)</span>
+                                <span class="small text-muted">▾</span>
+                            </button>
+                            <div class="collapse mt-2" id="editMotiveCollapse">
+                                <textarea class="form-control bg-dark text-light border-warning"
+                                        id="edit-task-motive"
+                                        rows="3"
+                                        placeholder="Why does this matter? Write a note to future-you when motivation dips..."></textarea>
                             </div>
                         </div>
 
@@ -1542,6 +1587,11 @@ PARTIAL_TEMPLATE = """
                                 <div class="task-title-cell {% if t.symbol == '?' %}text-muted fst-italic{% else %}fw-semibold{% endif %}">
                                     {{ t.title | render_links | safe }}
                                 </div>
+                                {% if t.motive %}
+                                    <div class="small fst-italic mt-1 ps-2 border-start border-2 border-warning {% if 'focus' in t.tags %}text-dark{% else %}text-warning-emphasis{% endif %}" style="white-space: pre-line;">
+                                        💡 {{ t.motive }}
+                                    </div>
+                                {% endif %}
                                 {% if t.title.strip().lower() == 'weigh in' %}
                                     <div class="input-group input-group-sm mt-2 weigh-in-group" onclick="event.stopPropagation();" style="max-width: 240px;">
                                         <span class="input-group-text bg-dark border-info text-info">↳</span>
@@ -1589,6 +1639,7 @@ PARTIAL_TEMPLATE = """
                                     <button 
                                         data-raw="{{ t.raw|forceescape }}"
                                         data-title="{{ t.title|forceescape }}"
+                                        data-motive="{{ t.motive|forceescape }}"
                                         data-symbol="{{ t.symbol }}"
                                         data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
                                         data-time="{{ t.time or '' }}"
@@ -1706,6 +1757,11 @@ PARTIAL_TEMPLATE = """
                                 <div class="task-title-cell {% if t.symbol == '?' %}text-muted fst-italic{% else %}fw-semibold{% endif %}">
                                     {{ t.title | render_links | safe }}
                                 </div>
+                                {% if t.motive %}
+                                    <div class="small fst-italic mt-1 ps-2 border-start border-2 border-warning {% if 'focus' in t.tags %}text-dark{% else %}text-warning-emphasis{% endif %}" style="white-space: pre-line;">
+                                        💡 {{ t.motive }}
+                                    </div>
+                                {% endif %}
                                 {% if t.title.strip().lower() == 'weigh in' %}
                                     <div class="input-group input-group-sm mt-2 weigh-in-group" onclick="event.stopPropagation();" style="max-width: 240px;">
                                         <span class="input-group-text bg-dark border-info text-info">↳</span>
@@ -1755,6 +1811,7 @@ PARTIAL_TEMPLATE = """
                                     <button 
                                         data-raw="{{ t.raw|forceescape }}"
                                         data-title="{{ t.title|forceescape }}"
+                                        data-motive="{{ t.motive|forceescape }}"
                                         data-symbol="{{ t.symbol }}"
                                         data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
                                         data-tags="{{ t.tags|join(' ') }}"
@@ -1860,6 +1917,7 @@ PARTIAL_TEMPLATE = """
                         <button 
                             data-raw="{{ t.raw|forceescape }}"
                             data-title="{{ t.title|forceescape }}"
+                            data-motive="{{ t.motive|forceescape }}"
                             data-symbol="{{ t.symbol }}"
                             data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
                             data-tags="{{ t.tags|join(' ') }}"
@@ -1900,6 +1958,7 @@ PARTIAL_TEMPLATE = """
                             <button 
                                 data-raw="{{ t.raw|forceescape }}"
                                 data-title="{{ t.title|forceescape }}"
+                                data-motive="{{ t.motive|forceescape }}"
                                 data-symbol="{{ t.symbol }}"
                                 data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
                                 data-tags="{{ t.tags|join(' ') }}"
@@ -2142,11 +2201,17 @@ def add_task():
     if formatted_tags:
         parent_line += f" {formatted_tags}"
 
+    motive = (req_data.get("motive") or "").strip()
+
     task_block = [parent_line]
+    for m_line in motive.splitlines():
+        if m_line.strip():
+            task_block.append(f"  > {m_line.strip()}")
     for sub in subtasks:
         sub_clean = sub.strip()
         if sub_clean:
             task_block.append(f"  * {sub_clean}")
+            
     lines = TASK_FILE.read_text().splitlines()
     new_lines = []
     inserted = False
@@ -2442,7 +2507,12 @@ def edit_task():
     if formatted_tags:
         new_parent_line += f" {formatted_tags}"
 
+    motive = (req_data.get("motive") or "").strip()
+
     new_block = [new_parent_line]
+    for m_line in motive.splitlines():
+        if m_line.strip():
+            new_block.append(f"  > {m_line.strip()}")
     for sub in subtasks:
         sub_clean = sub.strip()
         if sub_clean:

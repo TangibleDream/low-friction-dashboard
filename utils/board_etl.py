@@ -10,7 +10,7 @@ from rich.columns import Columns
 
 console = Console()
 
-def complete_task(file_path: str, raw_line: str, preserve_subtasks: bool = True) -> None:
+def complete_task(file_path: str, raw_line: str, preserve_subtasks: bool = True, extra_subtask: str = None) -> None:
     path = Path(file_path)
     if not path.exists():
         return
@@ -91,12 +91,15 @@ def complete_task(file_path: str, raw_line: str, preserve_subtasks: bool = True)
     for line in lines:
         if line.strip().lower() == target_clean.lower():
             removing = True
-            
+
             date_match = re.search(r'(?<!\d:)\b(\d{1,2}/\d{1,2})\b(?!\:\d{2})', clean_target)
             if not date_match:
                 completed_block.append(insert_date_at_front(clean_target, today_str))
             else:
                 completed_block.append(clean_target)
+
+            if extra_subtask:
+                completed_block.append(f"* {extra_subtask.lstrip('* ').strip()}")
             continue
         
         if removing and (line.startswith(" ") or line.startswith("\t")):

@@ -663,6 +663,37 @@ HTML_TEMPLATE = r"""
             }
         });
 
+        document.addEventListener('input', function(e) {
+            const weighInput = e.target.closest('.weigh-in-input');
+            if (weighInput) {
+                const row = weighInput.closest('tr.task-row');
+                const doneBtn = row ? row.querySelector('.btn-complete-task') : null;
+                if (doneBtn) {
+                    doneBtn.disabled = weighInput.value.trim().length === 0;
+                }
+            }
+
+            // Also update modal subtask placeholder when description is "Weigh in"
+            if (e.target && (e.target.id === 'task-desc' || e.target.id === 'edit-task-desc')) {
+                const isWeighIn = e.target.value.trim().toLowerCase() === 'weigh in';
+                const containerId = e.target.id === 'task-desc' ? 'subtasks-container' : 'edit-subtasks-container';
+                document.querySelectorAll(`#${containerId} .subtask-input`).forEach(inp => {
+                    inp.placeholder = isWeighIn ? 'add weight' : 'Subtask description or song link...';
+                });
+            }
+        });
+
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' && e.target.closest('.weigh-in-input')) {
+                e.preventDefault();
+                const row = e.target.closest('tr.task-row');
+                const doneBtn = row ? row.querySelector('.btn-complete-task') : null;
+                if (doneBtn && !doneBtn.disabled) {
+                    doneBtn.click();
+                }
+            }
+        });
+
         document.addEventListener('keydown', function(e) {
             if (e.key === '[') {
                 const target = e.target;
@@ -835,11 +866,20 @@ HTML_TEMPLATE = r"""
 
                 const taskBtn = e.target.closest('.btn-complete-task');
                 if (taskBtn) {
+                    if (taskBtn.disabled) return;
+                    const row = taskBtn.closest('tr.task-row');
+                    const weighInput = row ? row.querySelector('.weigh-in-input') : null;
+                    const weightVal = weighInput ? weighInput.value.trim() : '';
+
+                    if (weighInput && !weightVal) return;
+                    taskBtn.disabled = true;
+
                     fetch('/complete_task', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ 
-                            raw_line: taskBtn.getAttribute('data-raw')
+                            raw_line: taskBtn.getAttribute('data-raw'),
+                            subtask_entry: weightVal || null
                         })
                     });
                     return;
@@ -1502,6 +1542,17 @@ PARTIAL_TEMPLATE = """
                                 <div class="task-title-cell {% if t.symbol == '?' %}text-muted fst-italic{% else %}fw-semibold{% endif %}">
                                     {{ t.title | render_links | safe }}
                                 </div>
+                                {% if t.title.strip().lower() == 'weigh in' %}
+                                    <div class="input-group input-group-sm mt-2 weigh-in-group" onclick="event.stopPropagation();" style="max-width: 240px;">
+                                        <span class="input-group-text bg-dark border-info text-info">↳</span>
+                                        <input type="text"
+                                            inputmode="decimal"
+                                            class="form-control bg-dark text-light border-info weigh-in-input"
+                                            data-raw="{{ t.raw|forceescape }}"
+                                            placeholder="add weight"
+                                            autocomplete="off">
+                                    </div>
+                                {% endif %}
                                 {% if t.subtasks %}
                                     <ul class="list-unstyled ms-2 mt-2 mb-0 small">
                                         {% for sub in t.subtasks %}
@@ -1578,7 +1629,8 @@ PARTIAL_TEMPLATE = """
                                         class="btn btn-dark text-success border-success btn-complete-task"
                                         data-bs-toggle="tooltip"
                                         data-bs-placement="top"
-                                        title="Mark task completed">✓ <span class="d-none d-md-inline">Done</span></button>
+                                        title="Mark task completed"
+                                        {% if t.title.strip().lower() == 'weigh in' %}disabled{% endif %}>✓ <span class="d-none d-md-inline">Done</span></button>
 
                                     <button 
                                         type="button" 
@@ -1650,10 +1702,21 @@ PARTIAL_TEMPLATE = """
                                 {% endif %}
                             </td>
 
-                            <td class="align-top" style="width: 30%">
+                            <td class="align-top">
                                 <div class="task-title-cell {% if t.symbol == '?' %}text-muted fst-italic{% else %}fw-semibold{% endif %}">
                                     {{ t.title | render_links | safe }}
                                 </div>
+                                {% if t.title.strip().lower() == 'weigh in' %}
+                                    <div class="input-group input-group-sm mt-2 weigh-in-group" onclick="event.stopPropagation();" style="max-width: 240px;">
+                                        <span class="input-group-text bg-dark border-info text-info">↳</span>
+                                        <input type="text"
+                                            inputmode="decimal"
+                                            class="form-control bg-dark text-light border-info weigh-in-input"
+                                            data-raw="{{ t.raw|forceescape }}"
+                                            placeholder="add weight"
+                                            autocomplete="off">
+                                    </div>
+                                {% endif %}
                                 {% if t.subtasks %}
                                     <ul class="list-unstyled ms-1 mt-2 mb-0 small">
                                         {% for sub in t.subtasks %}
@@ -1731,7 +1794,8 @@ PARTIAL_TEMPLATE = """
                                         class="btn btn-dark text-success border-success btn-complete-task"
                                         data-bs-toggle="tooltip"
                                         data-bs-placement="top"
-                                        title="Mark task completed">✓ <span class="d-none d-lg-inline">Done</span></button>
+                                        title="Mark task completed"
+                                        {% if t.title.strip().lower() == 'weigh in' %}disabled{% endif %}>✓ <span class="d-none d-md-inline">Done</span></button>
 
                                     <button 
                                         type="button" 
@@ -2245,15 +2309,21 @@ def get_fib_velocity():
 def complete_task():
     req_data = request.get_json() or {}
     raw_line = req_data.get("raw_line")
+    subtask_entry = (req_data.get("subtask_entry") or "").strip()
 
     if not raw_line or not TASK_FILE.exists():
         return jsonify({"status": "error", "message": "Missing raw_line or task file"}), 400
 
     raw_tags = re.findall(r'#([\w-]+(?::[\w-]+)?)', raw_line)
     tags = [t.lower() for t in raw_tags]
-    preserve_subtasks = ("preserve_subtasks" in tags) or ("keep_subtasks" in tags)
+    preserve_subtasks = ("preserve_subtasks" in tags) or ("keep_subtasks" in tags) or bool(subtask_entry)
 
-    etl_complete_task(str(TASK_FILE), raw_line, preserve_subtasks=preserve_subtasks)
+    etl_complete_task(
+        str(TASK_FILE),
+        raw_line,
+        preserve_subtasks=preserve_subtasks,
+        extra_subtask=subtask_entry or None,
+    )
     return jsonify({"status": "ok"})
 
 @app.route("/complete_subtask", methods=["POST"])

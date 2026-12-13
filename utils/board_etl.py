@@ -516,10 +516,22 @@ def parse_tasks(file_path: str):
 
             clean_title = re.sub(r'\s+', ' ', clean_title).strip()
 
+            base_time = time_str or date_str
+            display_time = base_time
+            if parsed_dt and base_time:
+                day_prefix = parsed_dt.strftime("%a")
+                if re.match(r'^\d{1,2}/\d{1,2}', base_time):
+                    display_time = f"{day_prefix} {base_time}"
+                else:
+                    display_time = f"{day_prefix} {parsed_dt.month}/{parsed_dt.day} {base_time}"
+            elif parsed_dt:
+                display_time = f"{parsed_dt.strftime('%a')} {parsed_dt.month}/{parsed_dt.day}"
+
             current_task = {
                 'symbol': symbol,
                 'title': clean_title,
-                'time': time_str or date_str,
+                'time': base_time,
+                'display_time': display_time,
                 'parsed_date': parsed_dt,
                 'contexts': contexts,
                 'tags': tags,
@@ -531,7 +543,7 @@ def parse_tasks(file_path: str):
                 'ord_score': parse_line_ord(line),
                 'raw': stripped
             }
-
+            
             if parsed_dt and parsed_dt.date() > today_date:
                 future_tasks.append(current_task)
             else:

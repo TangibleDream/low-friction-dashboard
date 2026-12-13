@@ -1627,7 +1627,7 @@ PARTIAL_TEMPLATE = """
                                     <span class="badge badge-fluid">FLUID</span>
                                 {% endif %}
                             </td>
-                            <td class="time-badge text-info fw-semibold align-top" style="white-space: nowrap;" data-time-str="{{ t.time }}">{{ t.time }}</td>
+                            <td class="time-badge text-info fw-semibold align-top" style="white-space: nowrap;" data-time-str="{{ t.time }}">{{ t.display_time }}</td>
                             <td class="align-top">
                                 {% if t.contexts %}
                                     <span class="badge bg-secondary">@{{ t.contexts[0] }}</span>
@@ -1788,7 +1788,7 @@ PARTIAL_TEMPLATE = """
                                         <span class="badge badge-fluid">FLUID</span>
                                     {% endif %}
 
-                                    <span class="time-badge text-info fw-semibold ms-1 d-sm-none" style="white-space: nowrap;" data-time-str="{{ t.time }}">{{ t.time or 'Flexible' }}</span>
+                                    <span class="time-badge text-info fw-semibold ms-1 d-sm-none" style="white-space: nowrap;" data-time-str="{{ t.time }}">{{ t.display_time or 'Flexible' }}</span>
 
                                     {% if t.contexts %}
                                         <span class="badge bg-secondary ms-1 d-sm-none">@{{ t.contexts[0] }}</span>
@@ -1800,7 +1800,7 @@ PARTIAL_TEMPLATE = """
                             </td>
 
                             <td class="time-badge text-info fw-semibold align-top d-none d-sm-table-cell" style="width: 10%; white-space: nowrap;" data-time-str="{{ t.time }}">
-                                {{ t.time or 'Flexible' }}
+                                {{ t.display_time or 'Flexible' }}
                             </td>
 
                             <td class="align-top d-none d-sm-table-cell" style="width: 10%">
@@ -1966,7 +1966,7 @@ PARTIAL_TEMPLATE = """
                 <li class="list-group-item {% if t.is_first_of_day %}border-start border-4 border-info text-light{% else %}bg-transparent text-light{% endif %} border-secondary d-flex justify-content-between align-items-center gap-3"
                     {% if t.is_first_of_day %}style="background-color: rgba(13, 202, 240, 0.08);"{% endif %}>
                     <div class="text-truncate flex-grow-1 min-w-0">
-                        <span class="badge bg-info text-dark me-2">{{ t.time }}</span>
+                        <span class="badge bg-info text-dark me-2">{{ t.display_time }}</span>
                         {% if t.is_first_of_day %}
                             <span class="badge text-light border border-info-subtle me-2" style="background-color: #6b21a8;" title="Total Fibonacci scheduled for this day">⚡ Day Total: {{ t.day_total_fib }}</span>
                         {% endif %}
@@ -2007,7 +2007,7 @@ PARTIAL_TEMPLATE = """
                     <li class="list-group-item {% if t.is_first_of_day %}border-start border-4 border-info text-light{% else %}bg-transparent text-muted{% endif %} border-secondary d-flex justify-content-between align-items-center gap-3"
                         {% if t.is_first_of_day %}style="background-color: rgba(13, 202, 240, 0.08);"{% endif %}>
                         <div class="text-truncate flex-grow-1 min-w-0">
-                            <span class="badge {% if t.is_first_of_day %}bg-info text-dark{% else %}bg-secondary{% endif %} me-2">{{ t.time }}</span>
+                            <span class="badge {% if t.is_first_of_day %}bg-info text-dark{% else %}bg-secondary{% endif %} me-2">{{ t.display_time }}</span>
                             {% if t.is_first_of_day %}
                                 <span class="badge text-light border border-info-subtle me-2" style="background-color: #6b21a8;" title="Total Fibonacci scheduled for this day">⚡ Day Total: {{ t.day_total_fib }}</span>
                             {% endif %}

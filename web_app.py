@@ -967,6 +967,16 @@ HTML_TEMPLATE = r"""
                 const fibTag = tagsList.find(t => t.toLowerCase().startsWith('fib:'));
                 const editMotiveEl = document.getElementById('edit-task-motive');
                 const editMotiveCollapseEl = document.getElementById('editMotiveCollapse');
+                const editMaterialsEl = document.getElementById('edit-task-materials');
+                const editMaterialsCollapseEl = document.getElementById('editMaterialsCollapse');
+                if (editMaterialsEl) {
+                    const materialsVal = editBtn.getAttribute('data-materials') || '';
+                    editMaterialsEl.value = materialsVal;
+                    if (editMaterialsCollapseEl) {
+                        const bsCollapse = bootstrap.Collapse.getOrCreateInstance(editMaterialsCollapseEl, { toggle: false });
+                        materialsVal.trim() ? bsCollapse.show() : bsCollapse.hide();
+                    }
+                }
                 if (editMotiveEl) {
                     const motiveVal = editBtn.getAttribute('data-motive') || '';
                     editMotiveEl.value = motiveVal;
@@ -1081,6 +1091,7 @@ HTML_TEMPLATE = r"""
                 const fibScore = document.getElementById('task-fib-score').value;
                 const preserveSubtasks = document.getElementById('task-preserve-subtasks')?.checked;
                 const motive = (document.getElementById('task-motive')?.value || '').trim();
+                const materials = (document.getElementById('task-materials')?.value || '').trim();
 
                 if (!description) {
                     document.getElementById('task-desc').classList.add('is-invalid');
@@ -1098,7 +1109,7 @@ HTML_TEMPLATE = r"""
                 fetch('/add_task', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ date: dateVal, time: timeVal, symbol, description, tags, motive, subtasks })
+                    body: JSON.stringify({ date: dateVal, time: timeVal, symbol, description, tags, motive, materials, subtasks })
                 }).then(res => {
                     if (res.ok) {
                         const modalEl = document.getElementById('addTaskModal');
@@ -1125,6 +1136,12 @@ HTML_TEMPLATE = r"""
 
         document.addEventListener('show.bs.modal', function(e) {
             if (e.target && e.target.id === 'addTaskModal') {
+                const addMaterialsEl = document.getElementById('task-materials');
+                const addMaterialsCollapseEl = document.getElementById('addMaterialsCollapse');
+                if (addMaterialsEl) addMaterialsEl.value = '';
+                if (addMaterialsCollapseEl) {
+                    bootstrap.Collapse.getOrCreateInstance(addMaterialsCollapseEl, { toggle: false }).hide();
+                }
                 const form = document.getElementById('create-task-form');
                 if (form) form.reset();
 
@@ -1166,6 +1183,7 @@ HTML_TEMPLATE = r"""
                 const fibScore = document.getElementById('edit-task-fib-score').value;
                 const preserveSubtasks = document.getElementById('edit-task-preserve-subtasks')?.checked;
                 const motive = (document.getElementById('edit-task-motive')?.value || '').trim();
+                const materials = (document.getElementById('edit-task-materials')?.value || '').trim();
 
                 if (!description) {
                     document.getElementById('edit-task-desc').classList.add('is-invalid');
@@ -1192,6 +1210,7 @@ HTML_TEMPLATE = r"""
                         description: description, 
                         tags: tags, 
                         motive: motive,
+                        materials: materials,
                         subtasks: subtasks 
                     })
                 }).then(res => {
@@ -1283,6 +1302,23 @@ HTML_TEMPLATE = r"""
                                         id="task-motive"
                                         rows="3"
                                         placeholder="Why does this matter? Write a note to future-you when motivation dips..."></textarea>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <button class="btn btn-sm btn-outline-info w-100 d-flex justify-content-between align-items-center"
+                                    type="button"
+                                    data-bs-toggle="collapse"
+                                    data-bs-target="#addMaterialsCollapse"
+                                    aria-expanded="false"
+                                    aria-controls="addMaterialsCollapse">
+                                <span>🧰 Things Needed / Prep (Optional)</span>
+                                <span class="small text-muted">▾</span>
+                            </button>
+                            <div class="collapse mt-2" id="addMaterialsCollapse">
+                                <textarea class="form-control bg-dark text-light border-info"
+                                        id="task-materials"
+                                        rows="3"
+                                        placeholder="Tools, files, links, or items you need on hand before starting..."></textarea>
                             </div>
                         </div>
 
@@ -1397,6 +1433,23 @@ HTML_TEMPLATE = r"""
                                         id="edit-task-motive"
                                         rows="3"
                                         placeholder="Why does this matter? Write a note to future-you when motivation dips..."></textarea>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <button class="btn btn-sm btn-outline-info w-100 d-flex justify-content-between align-items-center"
+                                    type="button"
+                                    data-bs-toggle="collapse"
+                                    data-bs-target="#editMaterialsCollapse"
+                                    aria-expanded="false"
+                                    aria-controls="editMaterialsCollapse">
+                                <span>🧰 Things Needed / Prep (Optional)</span>
+                                <span class="small text-muted">▾</span>
+                            </button>
+                            <div class="collapse mt-2" id="editMaterialsCollapse">
+                                <textarea class="form-control bg-dark text-light border-info"
+                                        id="edit-task-materials"
+                                        rows="3"
+                                        placeholder="Tools, files, links, or items you need on hand before starting..."></textarea>
                             </div>
                         </div>
 
@@ -1592,6 +1645,11 @@ PARTIAL_TEMPLATE = """
                                         💡 {{ t.motive }}
                                     </div>
                                 {% endif %}
+                                {% if t.materials %}
+                                    <div class="small mt-1 ps-2 border-start border-2 border-info {% if 'focus' in t.tags %}text-dark{% else %}text-info-emphasis{% endif %}" style="white-space: pre-line;">
+                                        🧰 {{ t.materials | render_links | safe }}
+                                    </div>
+                                {% endif %}
                                 {% if t.title.strip().lower() == 'weigh in' %}
                                     <div class="input-group input-group-sm mt-2 weigh-in-group" onclick="event.stopPropagation();" style="max-width: 240px;">
                                         <span class="input-group-text bg-dark border-info text-info">↳</span>
@@ -1640,6 +1698,7 @@ PARTIAL_TEMPLATE = """
                                         data-raw="{{ t.raw|forceescape }}"
                                         data-title="{{ t.title|forceescape }}"
                                         data-motive="{{ t.motive|forceescape }}"
+                                        data-materials="{{ t.materials|forceescape }}"
                                         data-symbol="{{ t.symbol }}"
                                         data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
                                         data-time="{{ t.time or '' }}"
@@ -1762,6 +1821,11 @@ PARTIAL_TEMPLATE = """
                                         💡 {{ t.motive }}
                                     </div>
                                 {% endif %}
+                                {% if t.materials %}
+                                    <div class="small mt-1 ps-2 border-start border-2 border-info {% if 'focus' in t.tags %}text-dark{% else %}text-info-emphasis{% endif %}" style="white-space: pre-line;">
+                                        🧰 {{ t.materials | render_links | safe }}
+                                    </div>
+                                {% endif %}
                                 {% if t.title.strip().lower() == 'weigh in' %}
                                     <div class="input-group input-group-sm mt-2 weigh-in-group" onclick="event.stopPropagation();" style="max-width: 240px;">
                                         <span class="input-group-text bg-dark border-info text-info">↳</span>
@@ -1812,6 +1876,7 @@ PARTIAL_TEMPLATE = """
                                         data-raw="{{ t.raw|forceescape }}"
                                         data-title="{{ t.title|forceescape }}"
                                         data-motive="{{ t.motive|forceescape }}"
+                                        data-materials="{{ t.materials|forceescape }}"
                                         data-symbol="{{ t.symbol }}"
                                         data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
                                         data-tags="{{ t.tags|join(' ') }}"
@@ -1918,6 +1983,7 @@ PARTIAL_TEMPLATE = """
                             data-raw="{{ t.raw|forceescape }}"
                             data-title="{{ t.title|forceescape }}"
                             data-motive="{{ t.motive|forceescape }}"
+                            data-materials="{{ t.materials|forceescape }}"
                             data-symbol="{{ t.symbol }}"
                             data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
                             data-tags="{{ t.tags|join(' ') }}"
@@ -1959,6 +2025,7 @@ PARTIAL_TEMPLATE = """
                                 data-raw="{{ t.raw|forceescape }}"
                                 data-title="{{ t.title|forceescape }}"
                                 data-motive="{{ t.motive|forceescape }}"
+                                data-materials="{{ t.materials|forceescape }}"
                                 data-symbol="{{ t.symbol }}"
                                 data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
                                 data-tags="{{ t.tags|join(' ') }}"
@@ -2202,11 +2269,15 @@ def add_task():
         parent_line += f" {formatted_tags}"
 
     motive = (req_data.get("motive") or "").strip()
+    materials = (req_data.get("materials") or "").strip()
 
     task_block = [parent_line]
     for m_line in motive.splitlines():
         if m_line.strip():
             task_block.append(f"  > {m_line.strip()}")
+    for mat_line in materials.splitlines():
+        if mat_line.strip():
+            task_block.append(f"  + {mat_line.strip()}")
     for sub in subtasks:
         sub_clean = sub.strip()
         if sub_clean:
@@ -2508,11 +2579,15 @@ def edit_task():
         new_parent_line += f" {formatted_tags}"
 
     motive = (req_data.get("motive") or "").strip()
+    materials = (req_data.get("materials") or "").strip()
 
     new_block = [new_parent_line]
     for m_line in motive.splitlines():
         if m_line.strip():
             new_block.append(f"  > {m_line.strip()}")
+    for mat_line in materials.splitlines():
+        if mat_line.strip():
+            new_block.append(f"  + {mat_line.strip()}")
     for sub in subtasks:
         sub_clean = sub.strip()
         if sub_clean:

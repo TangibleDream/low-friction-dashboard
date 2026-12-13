@@ -13,6 +13,7 @@ console = Console()
 def complete_task(file_path: str, raw_line: str, preserve_subtasks: bool = True, extra_subtask: str = None) -> None:
     path = Path(file_path)
     motive_lines = []
+    material_lines = []
     if not path.exists():
         return
     lines = path.read_text().splitlines()
@@ -108,6 +109,10 @@ def complete_task(file_path: str, raw_line: str, preserve_subtasks: bool = True,
                 motive_lines.append(line)
                 if preserve_subtasks:
                     completed_block.append(line.strip())
+            elif line.strip().startswith("+"):
+                material_lines.append(line)
+                if preserve_subtasks:
+                    completed_block.append(line.strip())
             elif preserve_subtasks:
                 completed_block.append(line.strip())
             continue
@@ -145,6 +150,7 @@ def complete_task(file_path: str, raw_line: str, preserve_subtasks: bool = True,
             ]
         recurring_block.append(recurring_line)
         recurring_block.extend(motive_lines)
+        recurring_block.extend(material_lines)
 
     if completed_block:
         done_idx = None
@@ -445,10 +451,18 @@ def parse_tasks(file_path: str):
                 if current_task is not None and not in_done_section:
                     if stripped.startswith(">"):
                         motive_line = stripped[1:].strip()
-                        if current_task['motive']:
-                            current_task['motive'] += "\n" + motive_line
-                        else:
-                            current_task['motive'] = motive_line
+                        current_task['motive'] = (
+                            f"{current_task['motive']}\n{motive_line}"
+                            if current_task['motive']
+                            else motive_line
+                        )
+                    elif stripped.startswith("+"):
+                        mat_line = stripped[1:].strip()
+                        current_task['materials'] = (
+                            f"{current_task['materials']}\n{mat_line}"
+                            if current_task['materials']
+                            else mat_line
+                        )
                     else:
                         sub_title = re.sub(r'^\*\s*', '', stripped)
                         current_task['subtasks'].append(sub_title)
@@ -512,6 +526,7 @@ def parse_tasks(file_path: str):
                 'fib_score': fib_score,
                 'preserve_subtasks': preserve_subtasks,
                 'motive': '',
+                'materials': '',
                 'subtasks': [],
                 'ord_score': parse_line_ord(line),
                 'raw': stripped

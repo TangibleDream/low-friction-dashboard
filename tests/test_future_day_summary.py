@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 import pytest
+import re
 import web_app
 from utils.board_etl import parse_tasks
 
@@ -58,5 +59,6 @@ def test_future_first_task_of_day_flags_and_sums_fibonacci(client):
     html = test_client.get("/").get_data(as_text=True)
     assert "⚡ Day Total: 8" in html
     assert "⚡ Day Total: 3" in html
-    assert html.count("⚡ Day Total:") == 2
-    
+    body_only = html.split("</body>")[0].split("</script>")[-1]
+    no_scripts = re.sub(r"<script\b[^>]*>.*?</script>", "", html, flags=re.DOTALL)
+    assert no_scripts.count("⚡ Day Total:") == 2

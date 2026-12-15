@@ -75,4 +75,7 @@ def test_frontend_serializes_time_and_all_edit_buttons_expose_data_time(client):
     # Every rendered edit button (excluding the JS closest('.btn-edit-task') selector) must carry data-time
     edit_button_count = html.count("btn-edit-task") - html.count("closest('.btn-edit-task')")
     assert edit_button_count >= 1
-    assert edit_button_count == html.count("data-time=")
+    body_html = html.split("</body>")[0].split("</script>")[-1]
+    edit_button_count = body_html.count("btn-edit-task")
+    assert edit_button_count == body_html.count("data-time=")
+    

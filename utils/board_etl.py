@@ -382,6 +382,15 @@ def parse_tasks(file_path: str):
     today_fib_remaining = 0.0
     today_date = datetime.now().date()
     today_str_slash = f"{today_date.month}/{today_date.day}"
+    internal_tags = {"focus", "preserve_subtasks", "keep_subtasks"}
+    active_tags_set = set()
+    for t in today_tasks + future_tasks:
+        for tag in t.get("tags", []):
+            low = tag.lower()
+            if low not in internal_tags and not low.startswith("fib:"):
+                active_tags_set.add(tag)
+
+    active_tags = sorted(active_tags_set, key=lambda s: s.lower())
 
     if not Path(file_path).exists():
         return {
@@ -626,8 +635,18 @@ def parse_tasks(file_path: str):
         })
 
     completed_calendar = [months_map[k] for k in sorted(months_map.keys(), reverse=True)]
+    internal_tags = {"focus", "preserve_subtasks", "keep_subtasks"}
+    active_tags_set = set()
+    for t in today_tasks + future_tasks:
+        for tag in t.get("tags", []):
+            low = tag.lower()
+            if low not in internal_tags and not low.startswith("fib:"):
+                active_tags_set.add(tag)
+
+    active_tags = sorted(active_tags_set, key=lambda s: s.lower())
 
     return {
+        "active_tags": active_tags,
         "today": today_tasks,
         "future": future_tasks,
         "completed": completed_tasks,

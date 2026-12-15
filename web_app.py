@@ -176,8 +176,28 @@ HTML_TEMPLATE = r"""
 </head>
 <body class="text-light py-4">
     <div class="container">
-        <header class="d-flex justify-content-between align-items-center mb-4 pb-2 border-bottom border-secondary">
+        <header class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4 pb-2 border-bottom border-secondary">
             <h1 class="h3 m-0 text-cyan">⚡ Executive Focus Engine</h1>
+
+            <form id="tag-filter-form" class="position-relative flex-grow-1 mx-md-3" style="max-width: 420px;" autocomplete="off">
+                <div class="input-group input-group-sm">
+                    <span class="input-group-text bg-dark border-secondary text-info">#</span>
+                    <input type="text"
+                           id="tag-filter-input"
+                           class="form-control bg-dark text-light border-secondary"
+                           placeholder="Filter agenda by tag(s)..."
+                           aria-label="Filter agenda by tags">
+                    <button type="submit"
+                            id="btn-tag-filter-submit"
+                            class="btn btn-outline-info"
+                            title="Show filtered chronological agenda">🔍</button>
+                </div>
+                <div id="tag-filter-dropdown"
+                     class="list-group position-absolute w-100 shadow-lg border border-info mt-1"
+                     style="display: none; z-index: 1055; max-height: 220px; overflow-y: auto; background-color: #0f172a;">
+                </div>
+            </form>
+
             <div class="d-flex align-items-center gap-3">
                 <span class="badge bg-outline-light border text-muted" id="status-badge">Live Sync Active</span>
                 <button class="btn btn-outline-info btn-sm me-2 fw-semibold" data-bs-toggle="modal" data-bs-target="#statsModal" id="btnOpenStats">
@@ -239,6 +259,276 @@ HTML_TEMPLATE = r"""
                 console.log('Audio alert blocked or unsupported');
             }
         }
+
+        let activeTagFilterTerms = [];
+
+        function getActiveTagHistory() {
+            const jsonEl = document.getElementById('active-tags-json');
+            if (!jsonEl) return [];
+            try {
+                return JSON.parse(jsonEl.textContent || '[]');
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function renderTagDropdown(filterQuery = '') {
+            const dropdown = document.getElementById('tag-filter-dropdown');
+            const input = document.getElementById('tag-filter-input');
+            if (!dropdown || !input) return;
+
+            const allTags = getActiveTagHistory();
+            // Support typing multiple space/comma-separated tags; narrow on the last token
+            const tokens = filterQuery.split(/[\s,]+/);
+            const currentToken = (tokens[tokens.length - 1] || '').replace(/^#/, '').toLowerCase();
+            const alreadyChosen = new Set(
+                tokens.slice(0, -1).map(t => t.replace(/^#/, '').toLowerCase()).filter(Boolean)
+            );
+
+            // Collect tag sets from all rendered current + future tasks so stacked dropdown options only show valid intersections
+            const taskTagSets = [];
+            const seenDropdownRaw = new Set();
+            document.querySelectorAll('#default-board-sections [data-tags]').forEach(el => {
+                const raw = el.getAttribute('data-raw') || '';
+                if (!raw || seenDropdownRaw.has(raw)) return;
+                seenDropdownRaw.add(raw);
+                taskTagSets.push(
+                    new Set((el.getAttribute('data-tags') || '').toLowerCase().split(/\s+/).filter(Boolean))
+                );
+            });
+
+            const matches = allTags.filter(tag => {
+                const low = tag.toLowerCase();
+                if (alreadyChosen.has(low)) return false;
+                if (currentToken && !low.includes(currentToken)) return false;
+                if (alreadyChosen.size === 0) return true;
+                return taskTagSets.some(tagSet =>
+                    tagSet.has(low) && Array.from(alreadyChosen).every(chosen => tagSet.has(chosen))
+                );
+            });
+
+            if (matches.length === 0) {
+                dropdown.style.display = 'none';
+                dropdown.innerHTML = '';
+                return;
+            }
+
+            dropdown.innerHTML = matches.map(tag => `
+                <button type="button"
+                        class="list-group-item list-group-item-action bg-dark text-light border-secondary py-1 px-2 small tag-dropdown-option d-flex justify-content-between align-items-center"
+                        data-tag="${tag}">
+                    <span><span class="text-info">#</span>${tag}</span>
+                    <span class="text-muted" style="font-size: 0.7rem;">Select</span>
+                </button>
+            `).join('');
+            dropdown.style.display = 'block';
+        }
+
+        function hideTagDropdown() {
+            const dropdown = document.getElementById('tag-filter-dropdown');
+            if (dropdown) dropdown.style.display = 'none';
+        }
+
+        function parseFilterTags(rawInput) {
+            return Array.from(new Set(
+                (rawInput || '')
+                    .split(/[\s,]+/)
+                    .map(t => t.trim().replace(/^#/, '').toLowerCase())
+                    .filter(Boolean)
+            ));
+        }
+
+        function applyTagAgendaFilter(tagsList) {
+            const agendaContainer = document.getElementById('filtered-agenda-container');
+            const agendaList = document.getElementById('filtered-agenda-list');
+            const agendaLabel = document.getElementById('filtered-agenda-tags-label');
+            const agendaCount = document.getElementById('filtered-agenda-count');
+            const defaultSections = document.getElementById('default-board-sections');
+
+            if (!agendaContainer || !agendaList || !defaultSections) return;
+
+            activeTagFilterTerms = tagsList;
+            if (!tagsList || tagsList.length === 0) {
+                agendaContainer.style.display = 'none';
+                defaultSections.style.display = '';
+                return;
+            }
+
+            // Collect tasks in chronological order: Today first, then Future
+            const seenRaw = new Set();
+            const candidates = [];
+
+            document.querySelectorAll('#default-board-sections tr.task-row[data-tags]').forEach(row => {
+                const raw = row.getAttribute('data-raw') || '';
+                if (!raw || seenRaw.has(raw)) return;
+                seenRaw.add(raw);
+                const titleHtml = row.querySelector('.task-title-cell')?.innerHTML || '';
+                const editBtn = row.querySelector('.btn-edit-task');
+                candidates.push({
+                    raw,
+                    tags: (row.getAttribute('data-tags') || '').toLowerCase().split(/\s+/).filter(Boolean),
+                    dayKey: row.getAttribute('data-day-key') || '',
+                    displayTime: row.getAttribute('data-display-time') || '',
+                    fib: parseFloat(row.getAttribute('data-fib') || '0') || 0,
+                    titleHtml,
+                    editBtnHtml: editBtn ? editBtn.outerHTML : '',
+                    isToday: true
+                });
+            });
+
+            document.querySelectorAll('#default-board-sections li.list-group-item[data-tags]').forEach(item => {
+                const raw = item.getAttribute('data-raw') || '';
+                if (!raw || seenRaw.has(raw)) return;
+                seenRaw.add(raw);
+                const titleSpan = item.querySelector('.future-task-title');
+                const editBtn = item.querySelector('.btn-edit-task');
+                candidates.push({
+                    raw,
+                    tags: (item.getAttribute('data-tags') || '').toLowerCase().split(/\s+/).filter(Boolean),
+                    dayKey: item.getAttribute('data-day-key') || '',
+                    displayTime: item.getAttribute('data-display-time') || '',
+                    fib: parseFloat(item.getAttribute('data-fib') || '0') || 0,
+                    titleHtml: titleSpan ? titleSpan.innerHTML : '',
+                    editBtnHtml: editBtn ? editBtn.outerHTML : '',
+                    isToday: false
+                });
+            });
+
+            // Match tasks containing ALL of the selected tags (AND logic by default)
+            const matched = candidates.filter(c =>
+                tagsList.every(filterTag => c.tags.includes(filterTag))
+            );
+
+            // Compute Day Total Fib per dayKey across matched tasks
+            const dayFibTotals = {};
+            matched.forEach(m => {
+                if (m.dayKey) {
+                    dayFibTotals[m.dayKey] = (dayFibTotals[m.dayKey] || 0) + m.fib;
+                }
+            });
+
+            let lastDayKey = null;
+            agendaList.innerHTML = matched.length === 0
+                ? `<li class="list-group-item bg-transparent text-muted fst-italic border-secondary">No current or future tasks match all of ${tagsList.map(t => '#' + t).join(' + ')}.</li>`
+                : matched.map(m => {
+                    const isFirstOfDay = m.dayKey !== lastDayKey;
+                    lastDayKey = m.dayKey;
+                    const dayFib = dayFibTotals[m.dayKey] || 0;
+                    const formattedFib = Number.isInteger(dayFib) ? dayFib : dayFib.toFixed(1);
+
+                    const liClass = isFirstOfDay
+                        ? 'list-group-item border-start border-4 border-info text-light border-secondary d-flex justify-content-between align-items-center gap-3'
+                        : 'list-group-item bg-transparent text-light border-secondary d-flex justify-content-between align-items-center gap-3';
+                    const liStyle = isFirstOfDay ? 'style="background-color: rgba(13, 202, 240, 0.08);"' : '';
+                    const timeBadgeClass = isFirstOfDay ? 'badge bg-info text-dark me-2' : 'badge bg-secondary me-2';
+                    const dayTotalBadge = isFirstOfDay
+                        ? `<span class="badge text-light border border-info-subtle me-2" style="background-color: #6b21a8;" title="Total Fibonacci scheduled for this day">⚡ Day Total: ${formattedFib}</span>`
+                        : '';
+                    const titleClass = isFirstOfDay ? 'fw-semibold text-info' : 'fw-semibold';
+                    const tagBadges = m.tags
+                        .filter(t => t !== 'focus' && t !== 'preserve_subtasks' && !t.startsWith('fib:'))
+                        .map(t => `<span class="badge bg-dark border ${tagsList.includes(t) ? 'border-info text-info' : 'border-secondary text-light'} ms-1">#${t}</span>`)
+                        .join('');
+
+                    const actionBtn = m.isToday
+                        ? `<button data-raw="${m.raw.replace(/"/g, '&quot;')}" class="btn btn-outline-success btn-complete-task">✓ Done</button>`
+                        : `<button data-raw="${m.raw.replace(/"/g, '&quot;')}" class="btn btn-outline-info btn-make-today">📌 Today</button>`;
+
+                    return `
+                        <li class="${liClass}" ${liStyle}>
+                            <div class="text-truncate flex-grow-1 min-w-0">
+                                <span class="${timeBadgeClass}">${m.displayTime}</span>
+                                ${dayTotalBadge}
+                                <span class="${titleClass}">${m.titleHtml}</span>
+                                ${tagBadges}
+                            </div>
+                            <div class="btn-group btn-group-sm flex-shrink-0">
+                                ${m.editBtnHtml}
+                                ${actionBtn}
+                            </div>
+                        </li>
+                    `;
+                }).join('');
+
+            agendaLabel.textContent = tagsList.map(t => `#${t}`).join(' ');
+            agendaCount.textContent = `${matched.length} Task${matched.length === 1 ? '' : 's'}`;
+            defaultSections.style.display = 'none';
+            agendaContainer.style.display = 'block';
+            initTooltips();
+        }
+
+        function resetTagAgendaFilter() {
+            const input = document.getElementById('tag-filter-input');
+            const agendaContainer = document.getElementById('filtered-agenda-container');
+            const defaultSections = document.getElementById('default-board-sections');
+
+            activeTagFilterTerms = [];
+            if (input) input.value = '';
+            hideTagDropdown();
+            if (agendaContainer) agendaContainer.style.display = 'none';
+            if (defaultSections) defaultSections.style.display = '';
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const filterForm = document.getElementById('tag-filter-form');
+            const filterInput = document.getElementById('tag-filter-input');
+
+            if (filterInput) {
+                filterInput.addEventListener('focus', () => {
+                    renderTagDropdown(filterInput.value);
+                });
+
+                filterInput.addEventListener('input', () => {
+                    renderTagDropdown(filterInput.value);
+                });
+            }
+
+            if (filterForm) {
+                filterForm.addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    hideTagDropdown();
+                    const tags = parseFilterTags(filterInput ? filterInput.value : '');
+                    applyTagAgendaFilter(tags);
+                });
+            }
+        });
+
+        // Selecting a tag from the dropdown appends it to the filter input (supporting multiple tags)
+        document.addEventListener('click', (e) => {
+            const optionBtn = e.target.closest('.tag-dropdown-option');
+            if (optionBtn) {
+                e.stopPropagation();
+                const chosenTag = optionBtn.getAttribute('data-tag');
+                const filterInput = document.getElementById('tag-filter-input');
+                if (filterInput && chosenTag) {
+                    const tokens = filterInput.value.split(/[\s,]+/).filter(Boolean);
+                    // Replace partial trailing token if user was mid-typing, otherwise append
+                    const lastToken = tokens[tokens.length - 1] || '';
+                    if (lastToken && !getActiveTagHistory().some(t => t.toLowerCase() === lastToken.replace(/^#/, '').toLowerCase())) {
+                        tokens[tokens.length - 1] = chosenTag;
+                    } else if (!tokens.some(t => t.replace(/^#/, '').toLowerCase() === chosenTag.toLowerCase())) {
+                        tokens.push(chosenTag);
+                    }
+                    filterInput.value = tokens.join(' ') + ' ';
+                    filterInput.focus();
+                    renderTagDropdown(filterInput.value);
+                }
+                return;
+            }
+
+            // Clicking outside the filter bar, filtered agenda, or open edit modal resets to default view
+            const clickedInsideFilter = e.target.closest('#tag-filter-form');
+            const clickedInsideAgenda = e.target.closest('#filtered-agenda-container');
+            const clickedInsideModal = e.target.closest('.modal');
+
+            if (!clickedInsideFilter) {
+                hideTagDropdown();
+            }
+
+            if (activeTagFilterTerms.length > 0 && !clickedInsideFilter && !clickedInsideAgenda && !clickedInsideModal) {
+                resetTagAgendaFilter();
+            }
+        });
 
         const alertedTimes = new Set();
 
@@ -1574,210 +1864,67 @@ HTML_TEMPLATE = r"""
 """
 
 PARTIAL_TEMPLATE = """
-<!-- Schedule Structure Table (Today) -->
-<div class="card mb-4 shadow-sm">
-    <div class="card-header fw-bold text-uppercase text-secondary fs-6 d-flex justify-content-between align-items-center">
-        <span>Today's Schedule Structure</span>
-        <div class="d-flex align-items-center gap-2">
-            <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2" 
-                  title="Completed Fibonacci Velocity Today">
-                ⚡ Done: <strong>{{ data.get('today_fib_completed', 0) }}</strong>
-            </span>
-            <span class="badge bg-warning-subtle text-warning border border-warning-subtle rounded-pill px-3 py-2" 
-                  title="Remaining Fibonacci Points Today">
-                🎯 Remaining: <strong>{{ data.get('today_fib_remaining', 0) }}</strong>
-            </span>
-            <span class="badge bg-secondary">{{ data.today|length }} Tasks Total</span>
-            {% if data.today|length > 10 %}
-            <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#todayCollapse">
-                Toggle All
-            </button>
-            {% endif %}
-            <button class="btn btn-sm btn-info text-dark fw-bold px-2" type="button" data-bs-toggle="modal" data-bs-target="#addTaskModal">
-                ＋ Task
-            </button>
-        </div>
+<script type="application/json" id="active-tags-json">{{ data.get('active_tags', []) | tojson }}</script>
+
+<!-- Filtered Multi-Tag Chronological Agenda (Hidden by default) -->
+<div id="filtered-agenda-container" class="card mb-4 border-info shadow-sm" style="display: none;">
+    <div class="card-header bg-dark text-info fw-bold d-flex justify-content-between align-items-center">
+        <span>🔎 Filtered Agenda: <span id="filtered-agenda-tags-label" class="text-light"></span></span>
+        <span class="badge bg-info text-dark" id="filtered-agenda-count">0 Tasks</span>
     </div>
     <div class="card-body p-0">
-        <div class="table-responsive">
-            <table class="table table-dark table-hover m-0 align-middle table-fixed">
-                <thead>
-                    <tr class="text-secondary">
-                        <th class="col-type" style="width: 12%">Type</th>
-                        <th class="col-time" style="width: 10%"><span class="d-none d-md-inline">Time / Date</span><span class="d-inline d-md-none">Time</span></th>
-                        <th class="col-context" style="width: 10%"><span class="d-none d-md-inline">Context</span><span class="d-inline d-md-none">Ctx</span></th>
-                        <th class="col-desc" style="width: 30%">Task Description</th>
-                        <th class="col-tags" style="width: 10%">Tags</th>
-                        <th class="col-action action-cell text-end" style="width: 28%">Action</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for t in data.today[:10] %}
-                        <tr class="task-row {% if 'focus' in t.tags %}table-primary text-light fw-bold border-start border-4 border-info{% endif %}"
-                            data-raw="{{ t.raw|forceescape }}"
-                            style="cursor: pointer;">
-                            <td class="align-top" style="white-space: nowrap;">
-                                {% if 'focus' in t.tags %}
-                                    <span class="badge bg-info text-dark fw-bold px-2 py-1">🎯 IN FOCUS</span>
-                                {% elif t.symbol == '!' %}
-                                    <span class="badge badge-strong">STRONG</span>
-                                {% elif t.symbol == '?' %}
-                                    <span class="badge badge-arbitrary">ARBITRARY</span>
-                                {% else %}
-                                    <span class="badge badge-fluid">FLUID</span>
-                                {% endif %}
-                            </td>
-                            <td class="time-badge text-info fw-semibold align-top" style="white-space: nowrap;" data-time-str="{{ t.time }}">{{ t.display_time }}</td>
-                            <td class="align-top">
-                                {% if t.contexts %}
-                                    <span class="badge bg-secondary">@{{ t.contexts[0] }}</span>
-                                {% endif %}
-                                {% if t.fib_score %}
-                                    <span class="badge bg-purple text-light border border-purple ms-1" style="background-color: #6b21a8;" title="Fibonacci Effort Score">⚡ {{ t.fib_score }}</span>
-                                {% endif %}
-                            </td>
-                            <td class="align-top">
-                                <div class="task-title-cell {% if t.symbol == '?' %}text-muted fst-italic{% else %}fw-semibold{% endif %}">
-                                    {{ t.title | render_links | safe }}
-                                </div>
-                                {% if t.motive %}
-                                    <div class="small fst-italic mt-1 ps-2 border-start border-2 border-warning {% if 'focus' in t.tags %}text-dark{% else %}text-warning-emphasis{% endif %}" style="white-space: pre-line;">
-                                        💡 {{ t.motive }}
-                                    </div>
-                                {% endif %}
-                                {% if t.materials %}
-                                    <div class="small mt-1 ps-2 border-start border-2 border-info {% if 'focus' in t.tags %}text-dark{% else %}text-info-emphasis{% endif %}" style="white-space: pre-line;">
-                                        🧰 {{ t.materials | render_links | safe }}
-                                    </div>
-                                {% endif %}
-                                {% if t.title.strip().lower() == 'weigh in' %}
-                                    <div class="input-group input-group-sm mt-2 weigh-in-group" onclick="event.stopPropagation();" style="max-width: 240px;">
-                                        <span class="input-group-text bg-dark border-info text-info">↳</span>
-                                        <input type="text"
-                                            inputmode="decimal"
-                                            class="form-control bg-dark text-light border-info weigh-in-input"
-                                            data-raw="{{ t.raw|forceescape }}"
-                                            placeholder="add weight"
-                                            autocomplete="off">
-                                    </div>
-                                {% endif %}
-                                {% if t.subtasks %}
-                                    <ul class="list-unstyled ms-2 mt-2 mb-0 small">
-                                        {% for sub in t.subtasks %}
-                                            <li class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom border-secondary-subtle">
-                                                <span class="subtask-text-container me-3">
-                                                    <span class="{% if 'focus' in t.tags %}text-dark{% else %}text-secondary{% endif %} me-1">↳</span> 
-                                                    <span class="{% if 'focus' in t.tags %}text-dark{% else %}text-muted{% endif %}">{{ sub | render_links | safe }}</span>
-                                                </span>
-                                                <div class="subtask-action-container flex-shrink-0">
-                                                    <button 
-                                                        data-parent="{{ t.title|forceescape }}" 
-                                                        data-subtask="{{ sub|forceescape }}" 
-                                                        data-preserve="{{ 'true' if t.preserve_subtasks else 'false' }}"
-                                                        class="btn btn-sm {% if 'focus' in t.tags %}btn-dark text-success border-success{% else %}btn-outline-success{% endif %} btn-complete-subtask py-0 px-2 fs-7"
-                                                        data-bs-toggle="tooltip"
-                                                        data-bs-placement="top"
-                                                        title="Complete subtask">✓ Done</button>
-                                                </div>
-                                            </li>
-                                        {% endfor %}
-                                    </ul>
-                                {% endif %}
-                            </td>
-                            <td class="align-top">
-                                {% for tag in t.tags %}
-                                    {% if tag != 'focus' and tag != 'preserve_subtasks' and not tag.startswith('fib:') %}
-                                        <span class="badge bg-dark border border-secondary text-light">#{{ tag }}</span>
-                                    {% endif %}
-                                {% endfor %}
-                            </td>
-                            <td class="align-top action-cell text-end" style="white-space: nowrap;">
-                                {% if 'focus' in t.tags %}
-                                <div class="btn-group btn-group-sm mobile-action-grid">
-                                    <button 
-                                        data-raw="{{ t.raw|forceescape }}"
-                                        data-title="{{ t.title|forceescape }}"
-                                        data-motive="{{ t.motive|forceescape }}"
-                                        data-materials="{{ t.materials|forceescape }}"
-                                        data-symbol="{{ t.symbol }}"
-                                        data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
-                                        data-time="{{ t.time or '' }}"
-                                        data-tags="{{ t.tags|join(' ') }}"
-                                        data-subtasks='{{ t.subtasks|tojson }}'
-                                        class="btn btn-dark text-info border-info btn-edit-task"
-                                        data-bs-toggle="tooltip"
-                                        data-bs-placement="top"
-                                        title="Edit task">✏️</button>
+        <ul class="list-group list-group-flush" id="filtered-agenda-list"></ul>
+    </div>
+</div>
 
-                                    {% if t.time %}
-                                        <a 
-                                            href="/export_ics?title={{ t.title|urlencode }}&date={{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}&time={{ t.time|urlencode if t.time else '' }}" 
-                                            class="btn btn-dark text-info border-info"
-                                            data-bs-toggle="tooltip"
-                                            data-bs-placement="top"
-                                            title="Export to Outlook/iCal">📅</a>
-                                    {% endif %}
-
-                                    {% if 'priority' not in t.tags %}
-                                    <button 
-                                        data-raw="{{ t.raw|forceescape }}" 
-                                        class="btn btn-dark text-secondary border-secondary btn-move-bottom"
-                                        data-bs-toggle="tooltip"
-                                        data-bs-placement="top"
-                                        title="Move task to bottom">⬇️</button>
-                                    {% endif %}
-
-                                    <button 
-                                        data-raw="{{ t.raw|forceescape }}" 
-                                        class="btn btn-dark text-warning border-warning btn-shift-task"
-                                        data-bs-toggle="tooltip"
-                                        data-bs-placement="top"
-                                        title="Shift to tomorrow">➡️ <span class="d-none d-md-inline">Tomorrow</span></button>
-
-                                    <button 
-                                        data-raw="{{ t.raw|forceescape }}" 
-                                        class="btn btn-dark text-success border-success btn-complete-task"
-                                        data-bs-toggle="tooltip"
-                                        data-bs-placement="top"
-                                        title="Mark task completed"
-                                        {% if t.title.strip().lower() == 'weigh in' %}disabled{% endif %}>✓ <span class="d-none d-md-inline">Done</span></button>
-
-                                    <button 
-                                        type="button" 
-                                        data-raw="{{ t.raw|forceescape }}" 
-                                        class="btn btn-dark text-danger border-danger btn-delete-task" 
-                                        data-bs-toggle="tooltip"
-                                        data-bs-placement="top"
-                                        title="Delete task">✕</button>
-                                </div>
-                                {% endif %}
-                            </td>
-                        </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-
-            {% if data.today|length > 10 %}
-            <div class="collapse" id="todayCollapse">
-                <table class="table table-dark table-hover m-0 align-middle table-fixed border-top border-secondary">
+<div id="default-board-sections">
+    <!-- Schedule Structure Table (Today) -->
+    <div class="card mb-4 shadow-sm">
+        <div class="card-header fw-bold text-uppercase text-secondary fs-6 d-flex justify-content-between align-items-center">
+            <span>Today's Schedule Structure</span>
+            <div class="d-flex align-items-center gap-2">
+                <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2" 
+                    title="Completed Fibonacci Velocity Today">
+                    ⚡ Done: <strong>{{ data.get('today_fib_completed', 0) }}</strong>
+                </span>
+                <span class="badge bg-warning-subtle text-warning border border-warning-subtle rounded-pill px-3 py-2" 
+                    title="Remaining Fibonacci Points Today">
+                    🎯 Remaining: <strong>{{ data.get('today_fib_remaining', 0) }}</strong>
+                </span>
+                <span class="badge bg-secondary">{{ data.today|length }} Tasks Total</span>
+                {% if data.today|length > 10 %}
+                <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#todayCollapse">
+                    Toggle All
+                </button>
+                {% endif %}
+                <button class="btn btn-sm btn-info text-dark fw-bold px-2" type="button" data-bs-toggle="modal" data-bs-target="#addTaskModal">
+                    ＋ Task
+                </button>
+            </div>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-dark table-hover m-0 align-middle table-fixed">
                     <thead>
-                        <tr class="text-secondary d-none">
+                        <tr class="text-secondary">
                             <th class="col-type" style="width: 12%">Type</th>
-                            <th class="col-time" style="width: 10%">Time</th>
-                            <th class="col-context" style="width: 10%">Context</th>
+                            <th class="col-time" style="width: 10%"><span class="d-none d-md-inline">Time / Date</span><span class="d-inline d-md-none">Time</span></th>
+                            <th class="col-context" style="width: 10%"><span class="d-none d-md-inline">Context</span><span class="d-inline d-md-none">Ctx</span></th>
                             <th class="col-desc" style="width: 30%">Task Description</th>
                             <th class="col-tags" style="width: 10%">Tags</th>
                             <th class="col-action action-cell text-end" style="width: 28%">Action</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for t in data.today[10:] %}
-                        <tr class="task-row {% if 'focus' in t.tags %}table-primary text-light fw-bold border-start border-4 border-info{% endif %}"
-                            data-raw="{{ t.raw|forceescape }}"
-                            style="cursor: pointer;">
-                            
-                            <td class="align-top" style="width: 12%">
-                                <div class="mobile-meta-row">
+                        {% for t in data.today[:10] %}
+                            <tr class="task-row {% if 'focus' in t.tags %}table-primary text-light fw-bold border-start border-4 border-info{% endif %}"
+                                data-raw="{{ t.raw|forceescape }}"
+                                data-tags="{{ t.tags|join(' ') }}"
+                                data-day-key="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
+                                data-display-time="{{ t.display_time|forceescape }}"
+                                data-fib="{{ t.fib_score or '0' }}"
+                                style="cursor: pointer;">
+                                <td class="align-top" style="white-space: nowrap;">
                                     {% if 'focus' in t.tags %}
                                         <span class="badge bg-info text-dark fw-bold px-2 py-1">🎯 IN FOCUS</span>
                                     {% elif t.symbol == '!' %}
@@ -1787,231 +1934,361 @@ PARTIAL_TEMPLATE = """
                                     {% else %}
                                         <span class="badge badge-fluid">FLUID</span>
                                     {% endif %}
-
-                                    <span class="time-badge text-info fw-semibold ms-1 d-sm-none" style="white-space: nowrap;" data-time-str="{{ t.time }}">{{ t.display_time or 'Flexible' }}</span>
-
+                                </td>
+                                <td class="time-badge text-info fw-semibold align-top" style="white-space: nowrap;" data-time-str="{{ t.time }}">{{ t.display_time }}</td>
+                                <td class="align-top">
                                     {% if t.contexts %}
-                                        <span class="badge bg-secondary ms-1 d-sm-none">@{{ t.contexts[0] }}</span>
+                                        <span class="badge bg-secondary">@{{ t.contexts[0] }}</span>
                                     {% endif %}
                                     {% if t.fib_score %}
-                                        <span class="badge bg-purple text-light border border-purple ms-1 d-sm-none" style="background-color: #6b21a8;" title="Fibonacci Effort Score">⚡ {{ t.fib_score }}</span>
+                                        <span class="badge bg-purple text-light border border-purple ms-1" style="background-color: #6b21a8;" title="Fibonacci Effort Score">⚡ {{ t.fib_score }}</span>
                                     {% endif %}
-                                </div>
-                            </td>
-
-                            <td class="time-badge text-info fw-semibold align-top d-none d-sm-table-cell" style="width: 10%; white-space: nowrap;" data-time-str="{{ t.time }}">
-                                {{ t.display_time or 'Flexible' }}
-                            </td>
-
-                            <td class="align-top d-none d-sm-table-cell" style="width: 10%">
-                                {% if t.contexts %}
-                                    <span class="badge bg-secondary">@{{ t.contexts[0] }}</span>
-                                {% endif %}
-                                {% if t.fib_score %}
-                                    <span class="badge bg-purple text-light border border-purple ms-1" style="background-color: #6b21a8;" title="Fibonacci Effort Score">⚡ {{ t.fib_score }}</span>
-                                {% endif %}
-                            </td>
-
-                            <td class="align-top">
-                                <div class="task-title-cell {% if t.symbol == '?' %}text-muted fst-italic{% else %}fw-semibold{% endif %}">
-                                    {{ t.title | render_links | safe }}
-                                </div>
-                                {% if t.motive %}
-                                    <div class="small fst-italic mt-1 ps-2 border-start border-2 border-warning {% if 'focus' in t.tags %}text-dark{% else %}text-warning-emphasis{% endif %}" style="white-space: pre-line;">
-                                        💡 {{ t.motive }}
+                                </td>
+                                <td class="align-top">
+                                    <div class="task-title-cell {% if t.symbol == '?' %}text-muted fst-italic{% else %}fw-semibold{% endif %}">
+                                        {{ t.title | render_links | safe }}
                                     </div>
-                                {% endif %}
-                                {% if t.materials %}
-                                    <div class="small mt-1 ps-2 border-start border-2 border-info {% if 'focus' in t.tags %}text-dark{% else %}text-info-emphasis{% endif %}" style="white-space: pre-line;">
-                                        🧰 {{ t.materials | render_links | safe }}
-                                    </div>
-                                {% endif %}
-                                {% if t.title.strip().lower() == 'weigh in' %}
-                                    <div class="input-group input-group-sm mt-2 weigh-in-group" onclick="event.stopPropagation();" style="max-width: 240px;">
-                                        <span class="input-group-text bg-dark border-info text-info">↳</span>
-                                        <input type="text"
-                                            inputmode="decimal"
-                                            class="form-control bg-dark text-light border-info weigh-in-input"
+                                    {% if t.motive %}
+                                        <div class="small fst-italic mt-1 ps-2 border-start border-2 border-warning {% if 'focus' in t.tags %}text-dark{% else %}text-warning-emphasis{% endif %}" style="white-space: pre-line;">
+                                            💡 {{ t.motive }}
+                                        </div>
+                                    {% endif %}
+                                    {% if t.materials %}
+                                        <div class="small mt-1 ps-2 border-start border-2 border-info {% if 'focus' in t.tags %}text-dark{% else %}text-info-emphasis{% endif %}" style="white-space: pre-line;">
+                                            🧰 {{ t.materials | render_links | safe }}
+                                        </div>
+                                    {% endif %}
+                                    {% if t.title.strip().lower() == 'weigh in' %}
+                                        <div class="input-group input-group-sm mt-2 weigh-in-group" onclick="event.stopPropagation();" style="max-width: 240px;">
+                                            <span class="input-group-text bg-dark border-info text-info">↳</span>
+                                            <input type="text"
+                                                inputmode="decimal"
+                                                class="form-control bg-dark text-light border-info weigh-in-input"
+                                                data-raw="{{ t.raw|forceescape }}"
+                                                placeholder="add weight"
+                                                autocomplete="off">
+                                        </div>
+                                    {% endif %}
+                                    {% if t.subtasks %}
+                                        <ul class="list-unstyled ms-2 mt-2 mb-0 small">
+                                            {% for sub in t.subtasks %}
+                                                <li class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom border-secondary-subtle">
+                                                    <span class="subtask-text-container me-3">
+                                                        <span class="{% if 'focus' in t.tags %}text-dark{% else %}text-secondary{% endif %} me-1">↳</span> 
+                                                        <span class="{% if 'focus' in t.tags %}text-dark{% else %}text-muted{% endif %}">{{ sub | render_links | safe }}</span>
+                                                    </span>
+                                                    <div class="subtask-action-container flex-shrink-0">
+                                                        <button 
+                                                            data-parent="{{ t.title|forceescape }}" 
+                                                            data-subtask="{{ sub|forceescape }}" 
+                                                            data-preserve="{{ 'true' if t.preserve_subtasks else 'false' }}"
+                                                            class="btn btn-sm {% if 'focus' in t.tags %}btn-dark text-success border-success{% else %}btn-outline-success{% endif %} btn-complete-subtask py-0 px-2 fs-7"
+                                                            data-bs-toggle="tooltip"
+                                                            data-bs-placement="top"
+                                                            title="Complete subtask">✓ Done</button>
+                                                    </div>
+                                                </li>
+                                            {% endfor %}
+                                        </ul>
+                                    {% endif %}
+                                </td>
+                                <td class="align-top">
+                                    {% for tag in t.tags %}
+                                        {% if tag != 'focus' and tag != 'preserve_subtasks' and not tag.startswith('fib:') %}
+                                            <span class="badge bg-dark border border-secondary text-light">#{{ tag }}</span>
+                                        {% endif %}
+                                    {% endfor %}
+                                </td>
+                                <td class="align-top action-cell text-end" style="white-space: nowrap;">
+                                    {% if 'focus' in t.tags %}
+                                    <div class="btn-group btn-group-sm mobile-action-grid">
+                                        <button 
                                             data-raw="{{ t.raw|forceescape }}"
-                                            placeholder="add weight"
-                                            autocomplete="off">
-                                    </div>
-                                {% endif %}
-                                {% if t.subtasks %}
-                                    <ul class="list-unstyled ms-1 mt-2 mb-0 small">
-                                        {% for sub in t.subtasks %}
-                                            <li class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom border-secondary-subtle gap-2">
-                                                <span class="subtask-text-container">
-                                                    <span class="{% if 'focus' in t.tags %}text-dark{% else %}text-secondary{% endif %} me-1">↳</span> 
-                                                    <span class="{% if 'focus' in t.tags %}text-dark{% else %}text-muted{% endif %}">{{ sub | render_links | safe }}</span>
-                                                </span>
-                                                <div class="subtask-action-container flex-shrink-0">
-                                                    <button 
-                                                        data-parent="{{ t.title|forceescape }}" 
-                                                        data-subtask="{{ sub|forceescape }}" 
-                                                        data-preserve="{{ 'true' if t.preserve_subtasks else 'false' }}"
-                                                        class="btn btn-sm {% if 'focus' in t.tags %}btn-dark text-success border-success{% else %}btn-outline-success{% endif %} btn-complete-subtask py-0 px-2 fs-7"
-                                                        data-bs-toggle="tooltip"
-                                                        data-bs-placement="top"
-                                                        title="Complete subtask">✓ Done</button>
-                                                </div>
-                                            </li>
-                                        {% endfor %}
-                                    </ul>
-                                {% endif %}
-                            </td>
-
-                            <td class="align-top" style="width: 10%">
-                                {% for tag in t.tags %}
-                                    {% if tag != 'focus' and tag != 'preserve_subtasks' and not tag.startswith('fib:') %}
-                                        <span class="badge bg-dark border border-secondary text-light mb-1">#{{ tag }}</span>
-                                    {% endif %}
-                                {% endfor %}
-                            </td>
-
-                            <td class="align-top action-cell text-end" style="width: 28%">
-                                {% if 'focus' in t.tags %}
-                                <div class="btn-group btn-group-sm mobile-action-grid">
-                                    <button 
-                                        data-raw="{{ t.raw|forceescape }}"
-                                        data-title="{{ t.title|forceescape }}"
-                                        data-motive="{{ t.motive|forceescape }}"
-                                        data-materials="{{ t.materials|forceescape }}"
-                                        data-symbol="{{ t.symbol }}"
-                                        data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
-                                        data-tags="{{ t.tags|join(' ') }}"
-                                        data-subtasks='{{ t.subtasks|tojson }}'
-                                        class="btn btn-dark text-info border-info btn-edit-task"
-                                        data-bs-toggle="tooltip"
-                                        data-bs-placement="top"
-                                        title="Edit task">✏️</button>
-
-                                    {% if t.time %}
-                                        <a 
-                                            href="/export_ics?title={{ t.title|urlencode }}&date={{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}&time={{ t.time|urlencode if t.time else '' }}" 
-                                            class="btn btn-dark text-info border-info"
+                                            data-title="{{ t.title|forceescape }}"
+                                            data-motive="{{ t.motive|forceescape }}"
+                                            data-materials="{{ t.materials|forceescape }}"
+                                            data-symbol="{{ t.symbol }}"
+                                            data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
+                                            data-time="{{ t.time or '' }}"
+                                            data-tags="{{ t.tags|join(' ') }}"
+                                            data-subtasks='{{ t.subtasks|tojson }}'
+                                            class="btn btn-dark text-info border-info btn-edit-task"
                                             data-bs-toggle="tooltip"
                                             data-bs-placement="top"
-                                            title="Export to Outlook/iCal">📅</a>
+                                            title="Edit task">✏️</button>
+
+                                        {% if t.time %}
+                                            <a 
+                                                href="/export_ics?title={{ t.title|urlencode }}&date={{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}&time={{ t.time|urlencode if t.time else '' }}" 
+                                                class="btn btn-dark text-info border-info"
+                                                data-bs-toggle="tooltip"
+                                                data-bs-placement="top"
+                                                title="Export to Outlook/iCal">📅</a>
+                                        {% endif %}
+
+                                        {% if 'priority' not in t.tags %}
+                                        <button 
+                                            data-raw="{{ t.raw|forceescape }}" 
+                                            class="btn btn-dark text-secondary border-secondary btn-move-bottom"
+                                            data-bs-toggle="tooltip"
+                                            data-bs-placement="top"
+                                            title="Move task to bottom">⬇️</button>
+                                        {% endif %}
+
+                                        <button 
+                                            data-raw="{{ t.raw|forceescape }}" 
+                                            class="btn btn-dark text-warning border-warning btn-shift-task"
+                                            data-bs-toggle="tooltip"
+                                            data-bs-placement="top"
+                                            title="Shift to tomorrow">➡️ <span class="d-none d-md-inline">Tomorrow</span></button>
+
+                                        <button 
+                                            data-raw="{{ t.raw|forceescape }}" 
+                                            class="btn btn-dark text-success border-success btn-complete-task"
+                                            data-bs-toggle="tooltip"
+                                            data-bs-placement="top"
+                                            title="Mark task completed"
+                                            {% if t.title.strip().lower() == 'weigh in' %}disabled{% endif %}>✓ <span class="d-none d-md-inline">Done</span></button>
+
+                                        <button 
+                                            type="button" 
+                                            data-raw="{{ t.raw|forceescape }}" 
+                                            class="btn btn-dark text-danger border-danger btn-delete-task" 
+                                            data-bs-toggle="tooltip"
+                                            data-bs-placement="top"
+                                            title="Delete task">✕</button>
+                                    </div>
                                     {% endif %}
-
-                                    {% if 'priority' not in t.tags %}
-                                    <button 
-                                        data-raw="{{ t.raw|forceescape }}" 
-                                        class="btn btn-dark text-secondary border-secondary btn-move-bottom"
-                                        data-bs-toggle="tooltip"
-                                        data-bs-placement="top"
-                                        title="Move task to bottom">⬇️</button>
-                                    {% endif %}
-
-                                    <button 
-                                        data-raw="{{ t.raw|forceescape }}" 
-                                        class="btn btn-dark text-warning border-warning btn-shift-task"
-                                        data-bs-toggle="tooltip"
-                                        data-bs-placement="top"
-                                        title="Shift to tomorrow">➡️ <span class="d-none d-lg-inline">Tomorrow</span></button>
-
-                                    <button 
-                                        data-raw="{{ t.raw|forceescape }}" 
-                                        class="btn btn-dark text-success border-success btn-complete-task"
-                                        data-bs-toggle="tooltip"
-                                        data-bs-placement="top"
-                                        title="Mark task completed"
-                                        {% if t.title.strip().lower() == 'weigh in' %}disabled{% endif %}>✓ <span class="d-none d-md-inline">Done</span></button>
-
-                                    <button 
-                                        type="button" 
-                                        data-raw="{{ t.raw|forceescape }}" 
-                                        class="btn btn-dark text-danger border-danger btn-delete-task" 
-                                        data-bs-toggle="tooltip"
-                                        data-bs-placement="top"
-                                        title="Delete task">✕</button>
-                                </div>
-                                {% endif %}
-                            </td>
-                        </tr>
+                                </td>
+                            </tr>
                         {% endfor %}
                     </tbody>
                 </table>
-            </div>
-            {% endif %}
 
-            {% if not data.today %}
-            <table class="table table-dark m-0">
-                <tbody>
-                    <tr>
-                        <td colspan="6" class="text-center text-muted py-3 fst-italic">No active tasks scheduled for today!</td>
-                    </tr>
-                </tbody>
-            </table>
-            {% endif %}
+                {% if data.today|length > 10 %}
+                <div class="collapse" id="todayCollapse">
+                    <table class="table table-dark table-hover m-0 align-middle table-fixed border-top border-secondary">
+                        <thead>
+                            <tr class="text-secondary d-none">
+                                <th class="col-type" style="width: 12%">Type</th>
+                                <th class="col-time" style="width: 10%">Time</th>
+                                <th class="col-context" style="width: 10%">Context</th>
+                                <th class="col-desc" style="width: 30%">Task Description</th>
+                                <th class="col-tags" style="width: 10%">Tags</th>
+                                <th class="col-action action-cell text-end" style="width: 28%">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for t in data.today[10:] %}
+                            <tr class="task-row {% if 'focus' in t.tags %}table-primary text-light fw-bold border-start border-4 border-info{% endif %}"
+                                data-raw="{{ t.raw|forceescape }}"
+                                data-tags="{{ t.tags|join(' ') }}"
+                                data-day-key="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
+                                data-display-time="{{ t.display_time|forceescape }}"
+                                data-fib="{{ t.fib_score or '0' }}"
+                                style="cursor: pointer;">
+                                
+                                <td class="align-top" style="width: 12%">
+                                    <div class="mobile-meta-row">
+                                        {% if 'focus' in t.tags %}
+                                            <span class="badge bg-info text-dark fw-bold px-2 py-1">🎯 IN FOCUS</span>
+                                        {% elif t.symbol == '!' %}
+                                            <span class="badge badge-strong">STRONG</span>
+                                        {% elif t.symbol == '?' %}
+                                            <span class="badge badge-arbitrary">ARBITRARY</span>
+                                        {% else %}
+                                            <span class="badge badge-fluid">FLUID</span>
+                                        {% endif %}
+
+                                        <span class="time-badge text-info fw-semibold ms-1 d-sm-none" style="white-space: nowrap;" data-time-str="{{ t.time }}">{{ t.display_time or 'Flexible' }}</span>
+
+                                        {% if t.contexts %}
+                                            <span class="badge bg-secondary ms-1 d-sm-none">@{{ t.contexts[0] }}</span>
+                                        {% endif %}
+                                        {% if t.fib_score %}
+                                            <span class="badge bg-purple text-light border border-purple ms-1 d-sm-none" style="background-color: #6b21a8;" title="Fibonacci Effort Score">⚡ {{ t.fib_score }}</span>
+                                        {% endif %}
+                                    </div>
+                                </td>
+
+                                <td class="time-badge text-info fw-semibold align-top d-none d-sm-table-cell" style="width: 10%; white-space: nowrap;" data-time-str="{{ t.time }}">
+                                    {{ t.display_time or 'Flexible' }}
+                                </td>
+
+                                <td class="align-top d-none d-sm-table-cell" style="width: 10%">
+                                    {% if t.contexts %}
+                                        <span class="badge bg-secondary">@{{ t.contexts[0] }}</span>
+                                    {% endif %}
+                                    {% if t.fib_score %}
+                                        <span class="badge bg-purple text-light border border-purple ms-1" style="background-color: #6b21a8;" title="Fibonacci Effort Score">⚡ {{ t.fib_score }}</span>
+                                    {% endif %}
+                                </td>
+
+                                <td class="align-top">
+                                    <div class="task-title-cell {% if t.symbol == '?' %}text-muted fst-italic{% else %}fw-semibold{% endif %}">
+                                        {{ t.title | render_links | safe }}
+                                    </div>
+                                    {% if t.motive %}
+                                        <div class="small fst-italic mt-1 ps-2 border-start border-2 border-warning {% if 'focus' in t.tags %}text-dark{% else %}text-warning-emphasis{% endif %}" style="white-space: pre-line;">
+                                            💡 {{ t.motive }}
+                                        </div>
+                                    {% endif %}
+                                    {% if t.materials %}
+                                        <div class="small mt-1 ps-2 border-start border-2 border-info {% if 'focus' in t.tags %}text-dark{% else %}text-info-emphasis{% endif %}" style="white-space: pre-line;">
+                                            🧰 {{ t.materials | render_links | safe }}
+                                        </div>
+                                    {% endif %}
+                                    {% if t.title.strip().lower() == 'weigh in' %}
+                                        <div class="input-group input-group-sm mt-2 weigh-in-group" onclick="event.stopPropagation();" style="max-width: 240px;">
+                                            <span class="input-group-text bg-dark border-info text-info">↳</span>
+                                            <input type="text"
+                                                inputmode="decimal"
+                                                class="form-control bg-dark text-light border-info weigh-in-input"
+                                                data-raw="{{ t.raw|forceescape }}"
+                                                placeholder="add weight"
+                                                autocomplete="off">
+                                        </div>
+                                    {% endif %}
+                                    {% if t.subtasks %}
+                                        <ul class="list-unstyled ms-1 mt-2 mb-0 small">
+                                            {% for sub in t.subtasks %}
+                                                <li class="d-flex justify-content-between align-items-center mb-1 pb-1 border-bottom border-secondary-subtle gap-2">
+                                                    <span class="subtask-text-container">
+                                                        <span class="{% if 'focus' in t.tags %}text-dark{% else %}text-secondary{% endif %} me-1">↳</span> 
+                                                        <span class="{% if 'focus' in t.tags %}text-dark{% else %}text-muted{% endif %}">{{ sub | render_links | safe }}</span>
+                                                    </span>
+                                                    <div class="subtask-action-container flex-shrink-0">
+                                                        <button 
+                                                            data-parent="{{ t.title|forceescape }}" 
+                                                            data-subtask="{{ sub|forceescape }}" 
+                                                            data-preserve="{{ 'true' if t.preserve_subtasks else 'false' }}"
+                                                            class="btn btn-sm {% if 'focus' in t.tags %}btn-dark text-success border-success{% else %}btn-outline-success{% endif %} btn-complete-subtask py-0 px-2 fs-7"
+                                                            data-bs-toggle="tooltip"
+                                                            data-bs-placement="top"
+                                                            title="Complete subtask">✓ Done</button>
+                                                    </div>
+                                                </li>
+                                            {% endfor %}
+                                        </ul>
+                                    {% endif %}
+                                </td>
+
+                                <td class="align-top" style="width: 10%">
+                                    {% for tag in t.tags %}
+                                        {% if tag != 'focus' and tag != 'preserve_subtasks' and not tag.startswith('fib:') %}
+                                            <span class="badge bg-dark border border-secondary text-light mb-1">#{{ tag }}</span>
+                                        {% endif %}
+                                    {% endfor %}
+                                </td>
+
+                                <td class="align-top action-cell text-end" style="width: 28%">
+                                    {% if 'focus' in t.tags %}
+                                    <div class="btn-group btn-group-sm mobile-action-grid">
+                                        <button 
+                                            data-raw="{{ t.raw|forceescape }}"
+                                            data-title="{{ t.title|forceescape }}"
+                                            data-motive="{{ t.motive|forceescape }}"
+                                            data-materials="{{ t.materials|forceescape }}"
+                                            data-symbol="{{ t.symbol }}"
+                                            data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
+                                            data-time="{{ t.time or '' }}"
+                                            data-tags="{{ t.tags|join(' ') }}"
+                                            data-subtasks='{{ t.subtasks|tojson }}'
+                                            class="btn btn-dark text-info border-info btn-edit-task"
+                                            data-bs-toggle="tooltip"
+                                            data-bs-placement="top"
+                                            title="Edit task">✏️</button>
+
+                                        {% if t.time %}
+                                            <a 
+                                                href="/export_ics?title={{ t.title|urlencode }}&date={{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}&time={{ t.time|urlencode if t.time else '' }}" 
+                                                class="btn btn-dark text-info border-info"
+                                                data-bs-toggle="tooltip"
+                                                data-bs-placement="top"
+                                                title="Export to Outlook/iCal">📅</a>
+                                        {% endif %}
+
+                                        {% if 'priority' not in t.tags %}
+                                        <button 
+                                            data-raw="{{ t.raw|forceescape }}" 
+                                            class="btn btn-dark text-secondary border-secondary btn-move-bottom"
+                                            data-bs-toggle="tooltip"
+                                            data-bs-placement="top"
+                                            title="Move task to bottom">⬇️</button>
+                                        {% endif %}
+
+                                        <button 
+                                            data-raw="{{ t.raw|forceescape }}" 
+                                            class="btn btn-dark text-warning border-warning btn-shift-task"
+                                            data-bs-toggle="tooltip"
+                                            data-bs-placement="top"
+                                            title="Shift to tomorrow">➡️ <span class="d-none d-lg-inline">Tomorrow</span></button>
+
+                                        <button 
+                                            data-raw="{{ t.raw|forceescape }}" 
+                                            class="btn btn-dark text-success border-success btn-complete-task"
+                                            data-bs-toggle="tooltip"
+                                            data-bs-placement="top"
+                                            title="Mark task completed"
+                                            {% if t.title.strip().lower() == 'weigh in' %}disabled{% endif %}>✓ <span class="d-none d-md-inline">Done</span></button>
+
+                                        <button 
+                                            type="button" 
+                                            data-raw="{{ t.raw|forceescape }}" 
+                                            class="btn btn-dark text-danger border-danger btn-delete-task" 
+                                            data-bs-toggle="tooltip"
+                                            data-bs-placement="top"
+                                            title="Delete task">✕</button>
+                                    </div>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% endif %}
+
+                {% if not data.today %}
+                <table class="table table-dark m-0">
+                    <tbody>
+                        <tr>
+                            <td colspan="6" class="text-center text-muted py-3 fst-italic">No active tasks scheduled for today!</td>
+                        </tr>
+                    </tbody>
+                </table>
+                {% endif %}
+            </div>
         </div>
     </div>
-</div>
 
-<!-- Future Scheduled Tasks -->
-{% if data.future %}
-<div class="card mb-4 border-info shadow-sm">
-    <div class="card-header bg-dark text-info fw-bold d-flex justify-content-between align-items-center">
-        <span>📅 Future Scheduled Tasks ({{ data.future|length }} Total)</span>
-        {% if data.future|length > 3 %}
-        <button class="btn btn-sm btn-outline-info" type="button" data-bs-toggle="collapse" data-bs-target="#futureCollapse">
-            Toggle All {{ data.future|length }} Items
-        </button>
-        {% endif %}
-    </div>
-    <div class="card-body p-0">
-        <ul class="list-group list-group-flush border-bottom border-secondary">
-            {% for t in data.future[:3] %}
-                <li class="list-group-item {% if t.is_first_of_day %}border-start border-4 border-info text-light{% else %}bg-transparent text-light{% endif %} border-secondary d-flex justify-content-between align-items-center gap-3"
-                    {% if t.is_first_of_day %}style="background-color: rgba(13, 202, 240, 0.08);"{% endif %}>
-                    <div class="text-truncate flex-grow-1 min-w-0">
-                        <span class="badge bg-info text-dark me-2">{{ t.display_time }}</span>
-                        {% if t.is_first_of_day %}
-                            <span class="badge text-light border border-info-subtle me-2" style="background-color: #6b21a8;" title="Total Fibonacci scheduled for this day">⚡ Day Total: {{ t.day_total_fib }}</span>
-                        {% endif %}
-                        <span class="fw-semibold {% if t.is_first_of_day %}text-info{% endif %}">{{ t.title | render_links | safe }}</span>
-                        {% if t.contexts %}<span class="badge bg-secondary ms-2">@{{ t.contexts[0] }}</span>{% endif %}
-                        {% for tag in t.tags %}
-                            {% if tag != 'focus' and tag != 'preserve_subtasks' and not tag.startswith('fib:') %}
-                                <span class="badge bg-dark border border-secondary text-light ms-1">#{{ tag }}</span>
-                            {% endif %}
-                        {% endfor %}
-                    </div>
-                    <div class="btn-group btn-group-sm flex-shrink-0">
-                        <button 
-                            data-raw="{{ t.raw|forceescape }}"
-                            data-title="{{ t.title|forceescape }}"
-                            data-motive="{{ t.motive|forceescape }}"
-                            data-materials="{{ t.materials|forceescape }}"
-                            data-symbol="{{ t.symbol }}"
-                            data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
-                            data-tags="{{ t.tags|join(' ') }}"
-                            data-subtasks='{{ t.subtasks|tojson }}'
-                            class="btn btn-dark text-info border-info btn-edit-task"
-                            data-bs-toggle="tooltip"
-                            data-bs-placement="top"
-                            title="Edit task">✏️</button>
-                        <button 
-                            data-raw="{{ t.raw|forceescape }}" 
-                            class="btn btn-outline-info btn-make-today">📌 Today</button>
-                    </div>
-                </li>
-            {% endfor %}
-        </ul>
-        
-        {% if data.future|length > 3 %}
-        <div class="collapse" id="futureCollapse">
-            <ul class="list-group list-group-flush">
-                {% for t in data.future[3:] %}
-                    <li class="list-group-item {% if t.is_first_of_day %}border-start border-4 border-info text-light{% else %}bg-transparent text-muted{% endif %} border-secondary d-flex justify-content-between align-items-center gap-3"
+    <!-- Future Scheduled Tasks -->
+    {% if data.future %}
+    <div class="card mb-4 border-info shadow-sm">
+        <div class="card-header bg-dark text-info fw-bold d-flex justify-content-between align-items-center">
+            <span>📅 Future Scheduled Tasks ({{ data.future|length }} Total)</span>
+            {% if data.future|length > 3 %}
+            <button class="btn btn-sm btn-outline-info" type="button" data-bs-toggle="collapse" data-bs-target="#futureCollapse">
+                Toggle All {{ data.future|length }} Items
+            </button>
+            {% endif %}
+        </div>
+        <div class="card-body p-0">
+            <ul class="list-group list-group-flush border-bottom border-secondary">
+                {% for t in data.future[:3] %}
+                    <li class="list-group-item {% if t.is_first_of_day %}border-start border-4 border-info text-light{% else %}bg-transparent text-light{% endif %} border-secondary d-flex justify-content-between align-items-center gap-3"
+                        data-raw="{{ t.raw|forceescape }}"
+                        data-tags="{{ t.tags|join(' ') }}"
+                        data-day-key="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else '' }}"
+                        data-display-time="{{ t.display_time|forceescape }}"
+                        data-fib="{{ t.fib_score or '0' }}"
                         {% if t.is_first_of_day %}style="background-color: rgba(13, 202, 240, 0.08);"{% endif %}>
                         <div class="text-truncate flex-grow-1 min-w-0">
-                            <span class="badge {% if t.is_first_of_day %}bg-info text-dark{% else %}bg-secondary{% endif %} me-2">{{ t.display_time }}</span>
+                            <span class="badge bg-info text-dark me-2">{{ t.display_time }}</span>
                             {% if t.is_first_of_day %}
                                 <span class="badge text-light border border-info-subtle me-2" style="background-color: #6b21a8;" title="Total Fibonacci scheduled for this day">⚡ Day Total: {{ t.day_total_fib }}</span>
                             {% endif %}
-                            <span class="{% if t.is_first_of_day %}fw-semibold text-info{% endif %}">{{ t.title | render_links | safe }}</span>
+                            <span class="future-task-title fw-semibold {% if t.is_first_of_day %}text-info{% endif %}">{{ t.title | render_links | safe }}</span>
                             {% if t.contexts %}<span class="badge bg-secondary ms-2">@{{ t.contexts[0] }}</span>{% endif %}
                             {% for tag in t.tags %}
                                 {% if tag != 'focus' and tag != 'preserve_subtasks' and not tag.startswith('fib:') %}
@@ -2019,7 +2296,6 @@ PARTIAL_TEMPLATE = """
                                 {% endif %}
                             {% endfor %}
                         </div>
-
                         <div class="btn-group btn-group-sm flex-shrink-0">
                             <button 
                                 data-raw="{{ t.raw|forceescape }}"
@@ -2028,6 +2304,7 @@ PARTIAL_TEMPLATE = """
                                 data-materials="{{ t.materials|forceescape }}"
                                 data-symbol="{{ t.symbol }}"
                                 data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
+                                data-time="{{ t.time or '' }}"
                                 data-tags="{{ t.tags|join(' ') }}"
                                 data-subtasks='{{ t.subtasks|tojson }}'
                                 class="btn btn-dark text-info border-info btn-edit-task"
@@ -2041,134 +2318,183 @@ PARTIAL_TEMPLATE = """
                     </li>
                 {% endfor %}
             </ul>
-        </div>
-        {% endif %}
-    </div>
-</div>
-{% endif %}
-
-<div class="row g-4 mb-4">
-    <!-- Low-Hanging Fruit (<15m / Low Energy) -->
-    <div class="col-md-6">
-        <div class="card h-100 border-success shadow-sm">
-            <div class="card-header bg-success text-white fw-bold">
-                ⚡ Low-Hanging Fruit (&lt;15m / Low Energy)
-            </div>
-            <ul class="list-group list-group-flush">
-                {% set quick_count = namespace(value=0) %}
-                {% for t in data.today %}
-                    {% if 'quick' in t.tags or 'low_energy' in t.tags or t.fib_score == '0' %}
-                        {% set quick_count.value = quick_count.value + 1 %}
-                        <li class="list-group-item bg-transparent text-light border-secondary d-flex justify-content-between align-items-center gap-2">
-                            <span class="text-break">{{ t.title | render_links | safe }}</span>
-                            <button data-raw="{{ t.raw|forceescape }}" class="btn btn-outline-success btn-complete btn-complete-task flex-shrink-0">✓</button>
-                        </li>
-                    {% endif %}
-                {% endfor %}
-                {% if quick_count.value == 0 %}
-                    <li class="list-group-item bg-transparent text-muted fst-italic border-secondary">None logged</li>
-                {% endif %}
-            </ul>
-        </div>
-    </div>
-
-    <!-- Gap Fillers (While Waiting on Main Task) -->
-    <div class="col-md-6">
-        <div class="card h-100 border-warning shadow-sm">
-            <div class="card-header bg-warning text-dark fw-bold">
-                ⏳ Gap Fillers (While Waiting on Main Task)
-            </div>
-            <ul class="list-group list-group-flush">
-                {% set wait_count = namespace(value=0) %}
-                {% for t in data.today %}
-                    {% set has_wait = false %}
-                    {% for tag in t.tags %}
-                        {% if tag == 'wait' or tag.startswith('wait:') %}
-                            {% set has_wait = true %}
-                        {% endif %}
-                    {% endfor %}
-                    
-                    {% if has_wait %}
-                        {% set wait_count.value = wait_count.value + 1 %}
-                        <li class="list-group-item bg-transparent text-light border-secondary d-flex justify-content-between align-items-center gap-2">
-                            <span class="text-break">{{ t.title | render_links | safe }}</span>
-                            <div class="flex-shrink-0">
+            
+            {% if data.future|length > 3 %}
+            <div class="collapse" id="futureCollapse">
+                <ul class="list-group list-group-flush">
+                    {% for t in data.future[3:] %}
+                        <li class="list-group-item {% if t.is_first_of_day %}border-start border-4 border-info text-light{% else %}bg-transparent text-muted{% endif %} border-secondary d-flex justify-content-between align-items-center gap-3"
+                            data-raw="{{ t.raw|forceescape }}"
+                            data-tags="{{ t.tags|join(' ') }}"
+                            data-day-key="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else '' }}"
+                            data-display-time="{{ t.display_time|forceescape }}"
+                            data-fib="{{ t.fib_score or '0' }}"
+                            {% if t.is_first_of_day %}style="background-color: rgba(13, 202, 240, 0.08);"{% endif %}>
+                            <div class="text-truncate flex-grow-1 min-w-0">
+                                <span class="badge {% if t.is_first_of_day %}bg-info text-dark{% else %}bg-secondary{% endif %} me-2">{{ t.display_time }}</span>
+                                {% if t.is_first_of_day %}
+                                    <span class="badge text-light border border-info-subtle me-2" style="background-color: #6b21a8;" title="Total Fibonacci scheduled for this day">⚡ Day Total: {{ t.day_total_fib }}</span>
+                                {% endif %}
+                                <span class="future-task-title {% if t.is_first_of_day %}fw-semibold text-info{% endif %}">{{ t.title | render_links | safe }}</span>
+                                {% if t.contexts %}<span class="badge bg-secondary ms-2">@{{ t.contexts[0] }}</span>{% endif %}
                                 {% for tag in t.tags %}
-                                    {% if tag == 'wait' or tag.startswith('wait:') %}
-                                        <span class="badge bg-secondary me-2">#{{ tag }}</span>
+                                    {% if tag != 'focus' and tag != 'preserve_subtasks' and not tag.startswith('fib:') %}
+                                        <span class="badge bg-dark border border-secondary text-light ms-1">#{{ tag }}</span>
                                     {% endif %}
                                 {% endfor %}
-                                <button data-raw="{{ t.raw|forceescape }}" class="btn btn-outline-success btn-complete btn-complete-task">✓</button>
+                            </div>
+
+                            <div class="btn-group btn-group-sm flex-shrink-0">
+                                <button 
+                                    data-raw="{{ t.raw|forceescape }}"
+                                    data-title="{{ t.title|forceescape }}"
+                                    data-motive="{{ t.motive|forceescape }}"
+                                    data-materials="{{ t.materials|forceescape }}"
+                                    data-symbol="{{ t.symbol }}"
+                                    data-date="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
+                                    data-time="{{ t.time or '' }}"
+                                    data-tags="{{ t.tags|join(' ') }}"
+                                    data-subtasks='{{ t.subtasks|tojson }}'
+                                    class="btn btn-dark text-info border-info btn-edit-task"
+                                    data-bs-toggle="tooltip"
+                                    data-bs-placement="top"
+                                    title="Edit task">✏️</button>
+                                <button 
+                                    data-raw="{{ t.raw|forceescape }}" 
+                                    class="btn btn-outline-info btn-make-today">📌 Today</button>
                             </div>
                         </li>
-                    {% endif %}
-                {% endfor %}
-                {% if wait_count.value == 0 %}
-                    <li class="list-group-item bg-transparent text-muted fst-italic border-secondary">None logged</li>
-                {% endif %}
-            </ul>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endif %}
         </div>
     </div>
-</div>
+    {% endif %}
 
-{% if data.completed %}
-<div class="card border-secondary">
-    <div class="card-header bg-dark text-muted d-flex justify-content-between align-items-center">
-        <span>📅 Completed History ({{ data.completed|length }} Total)</span>
-        <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#completedCollapse">
-            Toggle Archive
-        </button>
-    </div>
-    <div class="collapse show" id="completedCollapse">
-        <div class="accordion accordion-flush" id="completedMonthsAccordion">
-            {% for month in data.get('completed_calendar', []) %}
-                <div class="accordion-item bg-transparent border-secondary">
-                    <h2 class="accordion-header" id="heading-{{ month.month_key }}">
-                        <button class="accordion-button collapsed bg-dark text-light py-2 px-3 shadow-none"
-                                type="button"
-                                data-bs-toggle="collapse"
-                                data-bs-target="#collapse-{{ month.month_key }}"
-                                aria-expanded="false"
-                                aria-controls="collapse-{{ month.month_key }}">
-                            <span class="fw-semibold text-info me-2">{{ month.short_label }}</span>
-                            <span class="badge bg-secondary rounded-pill">{{ month.count }}</span>
-                            <span class="ms-auto small text-muted me-2">{{ month.label }}</span>
-                        </button>
-                    </h2>
-                    <div id="collapse-{{ month.month_key }}"
-                         class="accordion-collapse collapse"
-                         aria-labelledby="heading-{{ month.month_key }}">
-                        <div class="accordion-body p-0">
-                            {% for day in month.days %}
-                                <div class="border-top border-secondary px-3 py-2">
-                                    <div class="d-flex justify-content-between align-items-center mb-1">
-                                        <span class="small fw-bold text-secondary text-uppercase">{{ day.label }}</span>
-                                        <span class="badge bg-dark border border-secondary text-muted">{{ day.tasks|length }}</span>
-                                    </div>
-                                    <ul class="list-unstyled mb-0 ms-2">
-                                        {% for item in day.tasks %}
-                                            <li class="d-flex justify-content-between align-items-center text-muted small py-1 border-bottom border-secondary-subtle gap-2">
-                                                <span class="text-decoration-line-through text-break">✓ {{ item | render_links | safe }}</span>
-                                                <button
-                                                    type="button"
-                                                    data-item="{{ item|forceescape }}"
-                                                    class="btn btn-sm btn-outline-warning py-0 px-2 btn-uncomplete-task flex-shrink-0"
-                                                    data-bs-toggle="tooltip"
-                                                    data-bs-placement="top"
-                                                    title="Return to active tasks">↩️</button>
-                                            </li>
-                                        {% endfor %}
-                                    </ul>
+    <div class="row g-4 mb-4">
+        <!-- Low-Hanging Fruit (<15m / Low Energy) -->
+        <div class="col-md-6">
+            <div class="card h-100 border-success shadow-sm">
+                <div class="card-header bg-success text-white fw-bold">
+                    ⚡ Low-Hanging Fruit (&lt;15m / Low Energy)
+                </div>
+                <ul class="list-group list-group-flush">
+                    {% set quick_count = namespace(value=0) %}
+                    {% for t in data.today %}
+                        {% if 'quick' in t.tags or 'low_energy' in t.tags or t.fib_score == '0' %}
+                            {% set quick_count.value = quick_count.value + 1 %}
+                            <li class="list-group-item bg-transparent text-light border-secondary d-flex justify-content-between align-items-center gap-2">
+                                <span class="text-break">{{ t.title | render_links | safe }}</span>
+                                <button data-raw="{{ t.raw|forceescape }}" class="btn btn-outline-success btn-complete btn-complete-task flex-shrink-0">✓</button>
+                            </li>
+                        {% endif %}
+                    {% endfor %}
+                    {% if quick_count.value == 0 %}
+                        <li class="list-group-item bg-transparent text-muted fst-italic border-secondary">None logged</li>
+                    {% endif %}
+                </ul>
+            </div>
+        </div>
+
+        <!-- Gap Fillers (While Waiting on Main Task) -->
+        <div class="col-md-6">
+            <div class="card h-100 border-warning shadow-sm">
+                <div class="card-header bg-warning text-dark fw-bold">
+                    ⏳ Gap Fillers (While Waiting on Main Task)
+                </div>
+                <ul class="list-group list-group-flush">
+                    {% set wait_count = namespace(value=0) %}
+                    {% for t in data.today %}
+                        {% set has_wait = false %}
+                        {% for tag in t.tags %}
+                            {% if tag == 'wait' or tag.startswith('wait:') %}
+                                {% set has_wait = true %}
+                            {% endif %}
+                        {% endfor %}
+                        
+                        {% if has_wait %}
+                            {% set wait_count.value = wait_count.value + 1 %}
+                            <li class="list-group-item bg-transparent text-light border-secondary d-flex justify-content-between align-items-center gap-2">
+                                <span class="text-break">{{ t.title | render_links | safe }}</span>
+                                <div class="flex-shrink-0">
+                                    {% for tag in t.tags %}
+                                        {% if tag == 'wait' or tag.startswith('wait:') %}
+                                            <span class="badge bg-secondary me-2">#{{ tag }}</span>
+                                        {% endif %}
+                                    {% endfor %}
+                                    <button data-raw="{{ t.raw|forceescape }}" class="btn btn-outline-success btn-complete btn-complete-task">✓</button>
                                 </div>
-                            {% endfor %}
+                            </li>
+                        {% endif %}
+                    {% endfor %}
+                    {% if wait_count.value == 0 %}
+                        <li class="list-group-item bg-transparent text-muted fst-italic border-secondary">None logged</li>
+                    {% endif %}
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    {% if data.completed %}
+    <div class="card border-secondary">
+        <div class="card-header bg-dark text-muted d-flex justify-content-between align-items-center">
+            <span>📅 Completed History ({{ data.completed|length }} Total)</span>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#completedCollapse">
+                Toggle Archive
+            </button>
+        </div>
+        <div class="collapse show" id="completedCollapse">
+            <div class="accordion accordion-flush" id="completedMonthsAccordion">
+                {% for month in data.get('completed_calendar', []) %}
+                    <div class="accordion-item bg-transparent border-secondary">
+                        <h2 class="accordion-header" id="heading-{{ month.month_key }}">
+                            <button class="accordion-button collapsed bg-dark text-light py-2 px-3 shadow-none"
+                                    type="button"
+                                    data-bs-toggle="collapse"
+                                    data-bs-target="#collapse-{{ month.month_key }}"
+                                    aria-expanded="false"
+                                    aria-controls="collapse-{{ month.month_key }}">
+                                <span class="fw-semibold text-info me-2">{{ month.short_label }}</span>
+                                <span class="badge bg-secondary rounded-pill">{{ month.count }}</span>
+                                <span class="ms-auto small text-muted me-2">{{ month.label }}</span>
+                            </button>
+                        </h2>
+                        <div id="collapse-{{ month.month_key }}"
+                            class="accordion-collapse collapse"
+                            aria-labelledby="heading-{{ month.month_key }}">
+                            <div class="accordion-body p-0">
+                                {% for day in month.days %}
+                                    <div class="border-top border-secondary px-3 py-2">
+                                        <div class="d-flex justify-content-between align-items-center mb-1">
+                                            <span class="small fw-bold text-secondary text-uppercase">{{ day.label }}</span>
+                                            <span class="badge bg-dark border border-secondary text-muted">{{ day.tasks|length }}</span>
+                                        </div>
+                                        <ul class="list-unstyled mb-0 ms-2">
+                                            {% for item in day.tasks %}
+                                                <li class="d-flex justify-content-between align-items-center text-muted small py-1 border-bottom border-secondary-subtle gap-2">
+                                                    <span class="text-decoration-line-through text-break">✓ {{ item | render_links | safe }}</span>
+                                                    <button
+                                                        type="button"
+                                                        data-item="{{ item|forceescape }}"
+                                                        class="btn btn-sm btn-outline-warning py-0 px-2 btn-uncomplete-task flex-shrink-0"
+                                                        data-bs-toggle="tooltip"
+                                                        data-bs-placement="top"
+                                                        title="Return to active tasks">↩️</button>
+                                                </li>
+                                            {% endfor %}
+                                        </ul>
+                                    </div>
+                                {% endfor %}
+                            </div>
                         </div>
                     </div>
-                </div>
-            {% endfor %}
+                {% endfor %}
+            </div>
         </div>
     </div>
+    {% endif %}
 </div>
-{% endif %}
 """
 
 # Helpers

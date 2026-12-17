@@ -6,19 +6,19 @@ from utils.board_etl import parse_tasks
 from watcher import TaskFileHandler
 
 
-@scenario('../features/dashboard.feature', 'Categorize tasks with dates and standalone wait tags')
+@scenario('features/dashboard.feature', 'Categorize tasks with dates and standalone wait tags')
 def test_task_categorization():
     """BDD scenario for testing real world task list structure."""
     pass
 
 
-@scenario('../features/dashboard.feature', 'Parse tasks with nested subtask breakdowns')
+@scenario('features/dashboard.feature', 'Parse tasks with nested subtask breakdowns')
 def test_subtask_parsing():
     """BDD scenario for testing subtask parsing."""
     pass
 
 
-@scenario('../features/dashboard.feature', 'Trigger dashboard refresh on file modification')
+@scenario('features/dashboard.feature', 'Trigger dashboard refresh on file modification')
 def test_file_watcher_trigger():
     """BDD scenario testing file watcher modification handling."""
     pass

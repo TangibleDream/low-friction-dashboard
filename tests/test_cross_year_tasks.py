@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 import pytest
 import web_app
 from unittest.mock import patch
@@ -33,10 +33,11 @@ def test_add_and_parse_next_year_task_lands_in_future_sorted_chronologically(cli
     )
     assert res_jan.status_code == 200
 
+    future_this_year = (now + timedelta(days=2)).strftime("%Y-%m-%d")
     res_dec = test_client.post(
         "/add_task",
         json={
-            "date": f"{now.year}-12-15",
+            "date": future_this_year,
             "symbol": "*",
             "description": "Year-End Review",
             "tags": [],

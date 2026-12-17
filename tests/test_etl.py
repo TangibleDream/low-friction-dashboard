@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from utils.board_etl import (
     complete_task,
     delete_line,
+    complete_task as etl_complete_task,
     get_next_month_date,
     insert_date_at_front,
     make_line_today,
@@ -148,6 +149,29 @@ def test_complete_nth_weekday_task(tmp_path, monkeypatch):
     content = task_file.read_text()
     # 3rd Sunday of November 2026 is 11/15
     assert "* 11/15 Board sync #3rd-Sunday" in content
+
+def test_complete_task_does_not_log_motive_or_materials_to_done(tmp_path):
+    task_file = tmp_path / "tasks.txt"
+    task_file.write_text(
+        "* 12/17 Deep work #preserve_subtasks\n"
+        "  > Stay focused for future-you\n"
+        "  + Headphones and notes\n"
+        "  * Draft outline\n"
+        "\n"
+        "# Done\n"
+    )
+
+    etl_complete_task(
+        str(task_file),
+        "* 12/17 Deep work #preserve_subtasks",
+        preserve_subtasks=True,
+    )
+
+    done_section = task_file.read_text().split("# Done", 1)[1]
+    assert "Deep work" in done_section
+    assert "Draft outline" in done_section
+    assert "Stay focused for future-you" not in done_section
+    assert "Headphones and notes" not in done_section
 
 def test_complete_task_end_to_end_daily(tmp_path):
     task_file = tmp_path / "tasks.txt"

@@ -107,12 +107,8 @@ def complete_task(file_path: str, raw_line: str, preserve_subtasks: bool = True,
         if removing and (line.startswith(" ") or line.startswith("\t")):
             if line.strip().startswith(">"):
                 motive_lines.append(line)
-                if preserve_subtasks:
-                    completed_block.append(line.strip())
             elif line.strip().startswith("+"):
                 material_lines.append(line)
-                if preserve_subtasks:
-                    completed_block.append(line.strip())
             elif preserve_subtasks:
                 completed_block.append(line.strip())
             continue

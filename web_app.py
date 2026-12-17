@@ -963,12 +963,15 @@ HTML_TEMPLATE = r"""
                 }
             }
 
-            // Also update modal subtask placeholder when description is "Weigh in"
+            // Also update modal subtask placeholder when description is "Weigh in" or "Add Sleep Score"
             if (e.target && (e.target.id === 'task-desc' || e.target.id === 'edit-task-desc')) {
-                const isWeighIn = e.target.value.trim().toLowerCase() === 'weigh in';
+                const normalizedDesc = e.target.value.trim().toLowerCase();
                 const containerId = e.target.id === 'task-desc' ? 'subtasks-container' : 'edit-subtasks-container';
+                const customPlaceholder = normalizedDesc === 'weigh in'
+                    ? 'add weight'
+                    : (normalizedDesc === 'add sleep score' ? 'add sleep score' : 'Subtask description or song link...');
                 document.querySelectorAll(`#${containerId} .subtask-input`).forEach(inp => {
-                    inp.placeholder = isWeighIn ? 'add weight' : 'Subtask description or song link...';
+                    inp.placeholder = customPlaceholder;
                 });
             }
         });
@@ -1958,14 +1961,15 @@ PARTIAL_TEMPLATE = """
                                             🧰 {{ t.materials | render_links | safe }}
                                         </div>
                                     {% endif %}
-                                    {% if t.title.strip().lower() == 'weigh in' %}
+                                    {% set lower_title = t.title.strip().lower() %}
+                                    {% if lower_title in ['weigh in', 'add sleep score'] %}
                                         <div class="input-group input-group-sm mt-2 weigh-in-group" onclick="event.stopPropagation();" style="max-width: 240px;">
                                             <span class="input-group-text bg-dark border-info text-info">↳</span>
                                             <input type="text"
-                                                inputmode="decimal"
+                                                inputmode="{{ 'numeric' if lower_title == 'add sleep score' else 'decimal' }}"
                                                 class="form-control bg-dark text-light border-info weigh-in-input"
                                                 data-raw="{{ t.raw|forceescape }}"
-                                                placeholder="add weight"
+                                                placeholder="{{ 'add sleep score' if lower_title == 'add sleep score' else 'add weight' }}"
                                                 autocomplete="off">
                                         </div>
                                     {% endif %}
@@ -2048,7 +2052,7 @@ PARTIAL_TEMPLATE = """
                                             data-bs-toggle="tooltip"
                                             data-bs-placement="top"
                                             title="Mark task completed"
-                                            {% if t.title.strip().lower() == 'weigh in' %}disabled{% endif %}>✓ <span class="d-none d-md-inline">Done</span></button>
+                                            {% if t.title.strip().lower() in ['weigh in', 'add sleep score'] %}disabled{% endif %}>✓ <span class="d-none d-md-inline">Done</span></button>
 
                                         <button 
                                             type="button" 
@@ -2138,14 +2142,15 @@ PARTIAL_TEMPLATE = """
                                             🧰 {{ t.materials | render_links | safe }}
                                         </div>
                                     {% endif %}
-                                    {% if t.title.strip().lower() == 'weigh in' %}
+                                    {% set lower_title = t.title.strip().lower() %}
+                                    {% if lower_title in ['weigh in', 'add sleep score'] %}
                                         <div class="input-group input-group-sm mt-2 weigh-in-group" onclick="event.stopPropagation();" style="max-width: 240px;">
                                             <span class="input-group-text bg-dark border-info text-info">↳</span>
                                             <input type="text"
-                                                inputmode="decimal"
+                                                inputmode="{{ 'numeric' if lower_title == 'add sleep score' else 'decimal' }}"
                                                 class="form-control bg-dark text-light border-info weigh-in-input"
                                                 data-raw="{{ t.raw|forceescape }}"
-                                                placeholder="add weight"
+                                                placeholder="{{ 'add sleep score' if lower_title == 'add sleep score' else 'add weight' }}"
                                                 autocomplete="off">
                                         </div>
                                     {% endif %}
@@ -2230,7 +2235,7 @@ PARTIAL_TEMPLATE = """
                                             data-bs-toggle="tooltip"
                                             data-bs-placement="top"
                                             title="Mark task completed"
-                                            {% if t.title.strip().lower() == 'weigh in' %}disabled{% endif %}>✓ <span class="d-none d-md-inline">Done</span></button>
+                                            {% if t.title.strip().lower() in ['weigh in', 'add sleep score'] %}disabled{% endif %}>✓ <span class="d-none d-md-inline">Done</span></button>
 
                                         <button 
                                             type="button" 

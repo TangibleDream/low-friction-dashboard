@@ -10,12 +10,14 @@ from utils.board_etl import (
     make_line_today,
     move_line_to_bottom,
     normalize_task_lines,
+    parse_date,
     parse_tasks, 
     shift_line_to_tomorrow,
     shift_task_with_fib_capacity, 
     toggle_line_focus,
     uncomplete_task as etl_uncomplete_task 
 ) 
+import uuid
 from datetime import datetime, timedelta
 from utils.ics_utils import generate_task_ics
 
@@ -2316,6 +2318,10 @@ PARTIAL_TEMPLATE = """
                                 data-bs-toggle="tooltip"
                                 data-bs-placement="top"
                                 title="Edit task">✏️</button>
+                                <a href="/export_ics?raw={{ t.raw|urlencode }}"
+                                    class="btn btn-sm btn-outline-info ms-1 btn-export-ics"
+                                    title="Download .ics calendar file"
+                                    onclick="event.stopPropagation();">📅</a>
                             <button 
                                 data-raw="{{ t.raw|forceescape }}" 
                                 class="btn btn-outline-info btn-make-today">📌 Today</button>
@@ -2364,6 +2370,10 @@ PARTIAL_TEMPLATE = """
                                     data-bs-toggle="tooltip"
                                     data-bs-placement="top"
                                     title="Edit task">✏️</button>
+                                    <a href="/export_ics?raw={{ t.raw|urlencode }}"
+                                        class="btn btn-sm btn-outline-info ms-1 btn-export-ics"
+                                        title="Download .ics calendar file"
+                                        onclick="event.stopPropagation();">📅</a>
                                 <button 
                                     data-raw="{{ t.raw|forceescape }}" 
                                     class="btn btn-outline-info btn-make-today">📌 Today</button>
@@ -2948,19 +2958,66 @@ def edit_task():
     TASK_FILE.write_text("\n".join(new_lines) + "\n")
     return jsonify({"status": "ok"})
 
-@app.route("/export_ics", methods=["GET"])
+@app.route("/export_ics")
 def export_ics():
-    title = request.args.get("title", "Scheduled Task")
-    date_str = request.args.get("date")
-    time_str = request.args.get("time")
+    raw_line = request.args.get("raw", "").strip()
+    if not raw_line:
+        return "Missing task data", 400
 
-    ics_data = generate_task_ics(title=title, date_str=date_str, time_str=time_str)
-    safe_filename = re.sub(r'[^a-zA-Z0-9]', '_', title).lower()[:20] or "task"
-    
+    # Parse date (supports M/D and M/D/YY(YY))
+    dt = parse_date(raw_line)
+    if not dt:
+        dt = datetime.now()
+
+    # Check for time or time range (e.g., 14:00 or 14:00-15:30)
+    time_match = re.search(r'\b(\d{1,2}):(\d{2})(?:\s*-\s*(\d{1,2}):(\d{2}))?\b', raw_line)
+    if time_match:
+        start_h, start_m = int(time_match.group(1)), int(time_match.group(2))
+        dtstart = dt.replace(hour=start_h, minute=start_m, second=0, microsecond=0)
+        if time_match.group(3) and time_match.group(4):
+            end_h, end_m = int(time_match.group(3)), int(time_match.group(4))
+            dtend = dt.replace(hour=end_h, minute=end_m, second=0, microsecond=0)
+        else:
+            dtend = dtstart + timedelta(hours=1)
+        dtstart_line = f"DTSTART:{dtstart.strftime('%Y%m%dT%H%M%S')}"
+        dtend_line = f"DTEND:{dtend.strftime('%Y%m%dT%H%M%S')}"
+    else:
+        # All-day event for date-only future tasks
+        next_day = dt + timedelta(days=1)
+        dtstart_line = f"DTSTART;VALUE=DATE:{dt.strftime('%Y%m%d')}"
+        dtend_line = f"DTEND;VALUE=DATE:{next_day.strftime('%Y%m%d')}"
+
+    # Clean title (strip symbol, date/time, @contexts, #tags)
+    title = re.sub(r'^[!*?]\s*', '', raw_line)
+    title = re.sub(r'\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b', '', title)
+    title = re.sub(r'\b\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?\b', '', title)
+    title = re.sub(r'[@#][\w:-]+', '', title)
+    title = re.sub(r'\s+', ' ', title).strip() or "Scheduled Task"
+
+    # Escape commas/semicolons/newlines for RFC 5545
+    def ics_escape(val: str) -> str:
+        return val.replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;").replace("\n", "\\n")
+
+    ics_content = "\r\n".join([
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Low Friction Dashboard//Task Export//EN",
+        "BEGIN:VEVENT",
+        f"UID:{uuid.uuid4()}@low-friction-dashboard",
+        f"DTSTAMP:{datetime.utcnow().strftime('%Y%m%dT%H%M%SZ')}",
+        dtstart_line,
+        dtend_line,
+        f"SUMMARY:{ics_escape(title)}",
+        "END:VEVENT",
+        "END:VCALENDAR",
+        ""
+    ])
+
+    slug = re.sub(r'[^a-zA-Z0-9_-]+', '_', title.lower()).strip('_') or "task"
     return Response(
-        ics_data,
+        ics_content,
         mimetype="text/calendar",
-        headers={"Content-Disposition": f"attachment; filename={safe_filename}.ics"}
+        headers={"Content-Disposition": f'attachment; filename="{slug}.ics"'}
     )
 
 @app.route("/make_today", methods=["POST"])

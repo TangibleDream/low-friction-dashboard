@@ -11,8 +11,7 @@ from utils.board_etl import (
     move_line_to_bottom,
     normalize_task_lines,
     parse_date,
-    parse_tasks, 
-    shift_line_to_tomorrow,
+    parse_tasks,
     shift_task_with_fib_capacity, 
     toggle_line_focus,
     uncomplete_task as etl_uncomplete_task 
@@ -199,6 +198,12 @@ HTML_TEMPLATE = r"""
                      style="display: none; z-index: 1055; max-height: 220px; overflow-y: auto; background-color: #0f172a;">
                 </div>
             </form>
+            <button type="button"
+                    id="btn-stormcloud"
+                    class="btn btn-sm btn-outline-secondary ms-2"
+                    title="Bad weather: shift today's #sunny-day tasks to next available Fib day">
+                ⛈️
+            </button>
 
             <div class="d-flex align-items-center gap-3">
                 <span class="badge bg-outline-light border text-muted" id="status-badge">Live Sync Active</span>
@@ -273,6 +278,29 @@ HTML_TEMPLATE = r"""
                 return [];
             }
         }
+
+        document.getElementById('btn-stormcloud')?.addEventListener('click', async () => {
+            const confirmed = window.confirm("Does today have bad weather?\n\nClick OK to shift today's #sunny-day tasks to the next day with available Fibonacci capacity.");
+            if (!confirmed) return;
+
+            const btn = document.getElementById('btn-stormcloud');
+            btn.disabled = true;
+            try {
+                const res = await fetch('/bad_weather_shift', { method: 'POST' });
+                const payload = await res.json();
+                if (payload.count > 0) {
+                    const summary = payload.moved.map(m => `• ${m.title} → ${m.target_date}`).join('\n');
+                    alert(`${payload.message}\n\n${summary}`);
+                } else {
+                    alert(payload.message || "No #sunny-day tasks to shift.");
+                }
+                window.location.reload();
+            } catch (err) {
+                alert("Failed to shift #sunny-day tasks.");
+            } finally {
+                btn.disabled = false;
+            }
+        });
 
         function renderTagDropdown(filterQuery = '') {
             const dropdown = document.getElementById('tag-filter-dropdown');
@@ -2780,6 +2808,52 @@ def get_fib_velocity():
         "daily_points": daily_values,
         "monthly_steps": monthly_steps,
         "monthly_water": monthly_water
+    })
+
+@app.route("/bad_weather_shift", methods=["POST"])
+def bad_weather_shift():
+    if not TASK_FILE.exists():
+        return jsonify({"moved": [], "count": 0})
+
+    data = parse_tasks(str(TASK_FILE))
+    today_sunny = [
+        t for t in data.get("today", [])
+        if "sunny-day" in [tag.lower() for tag in t.get("tags", [])]
+    ]
+
+    if not today_sunny:
+        return jsonify({"moved": [], "count": 0, "message": "No #sunny-day tasks scheduled for today."})
+
+    moved = []
+    for task in today_sunny:
+        raw_line = task["raw"]
+        result = shift_task_with_fib_capacity(str(TASK_FILE), raw_line)
+        updated_line = result["updated_line"]
+
+        lines = TASK_FILE.read_text().splitlines()
+        new_lines = []
+        replaced = False
+        for line in lines:
+            if not replaced and line.strip() == raw_line.strip():
+                new_lines.append(updated_line)
+                replaced = True
+            else:
+                new_lines.append(line)
+
+        if replaced:
+            new_lines = normalize_task_lines(new_lines)
+            TASK_FILE.write_text("\n".join(new_lines) + "\n")
+            moved.append({
+                "title": task["title"],
+                "target_date": result["target_date"],
+                "days_moved": result["days_moved"],
+                "message": result["message"],
+            })
+
+    return jsonify({
+        "moved": moved,
+        "count": len(moved),
+        "message": f"Shifted {len(moved)} #sunny-day task(s) due to bad weather."
     })
 
 @app.route("/complete_task", methods=["POST"])

@@ -94,6 +94,17 @@ HTML_TEMPLATE = r"""
             min-width: 75px;
         }
 
+        .weigh-in-group {
+            display: none;
+        }
+
+        /* Show when the row is marked focused/selected */
+        .task-row.is-selected .weigh-in-group,
+        .task-row:focus-within .weigh-in-group,
+        .task-row[data-focused="true"] .weigh-in-group {
+            display: flex;
+        }
+
         .btn-complete-subtask {
             font-weight: 600;
             line-height: 1.4;
@@ -520,6 +531,21 @@ HTML_TEMPLATE = r"""
                     const tags = parseFilterTags(filterInput ? filterInput.value : '');
                     applyTagAgendaFilter(tags);
                 });
+            }
+        });
+
+        document.addEventListener('click', (e) => {
+            const row = e.target.closest('.task-row');
+            if (!row) return;
+            // Ignore clicks on action buttons or inside the input itself
+            if (e.target.closest('button, a, .weigh-in-group')) return;
+
+            const alreadySelected = row.classList.contains('is-selected');
+            document.querySelectorAll('.task-row.is-selected').forEach(r => r.classList.remove('is-selected'));
+            if (!alreadySelected) {
+                row.classList.add('is-selected');
+                const input = row.querySelector('.weigh-in-input');
+                if (input) input.focus();
             }
         });
 
@@ -1956,6 +1982,7 @@ PARTIAL_TEMPLATE = """
                                 data-day-key="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
                                 data-display-time="{{ t.display_time|forceescape }}"
                                 data-fib="{{ t.fib_score or '0' }}"
+                                data-focused="{{ 'true' if 'focus' in t.tags else 'false' }}"
                                 style="cursor: pointer;">
                                 <td class="align-top" style="white-space: nowrap;">
                                     {% if 'focus' in t.tags %}
@@ -2120,6 +2147,7 @@ PARTIAL_TEMPLATE = """
                                 data-day-key="{{ t.parsed_date.strftime('%Y-%m-%d') if t.parsed_date else data.get('today_iso', '') }}"
                                 data-display-time="{{ t.display_time|forceescape }}"
                                 data-fib="{{ t.fib_score or '0' }}"
+                                data-focused="{{ 'true' if 'focus' in t.tags else 'false' }}"
                                 style="cursor: pointer;">
                                 
                                 <td class="align-top" style="width: 12%">

@@ -120,3 +120,20 @@ def type_task_description(page: Page, text: str):
 def verify_modal_subtask_placeholder(page: Page, expected_placeholder: str):
     subtask_input = page.locator("#subtasks-container .subtask-input").first
     expect(subtask_input).to_have_attribute("placeholder", expected_placeholder)
+
+@given(parsers.parse('the task file contains an active task "{task_line}"'))
+def seed_unfocused_task_file(live_app, task_line: str):
+    _, task_file = live_app
+    task_file.write_text(f"{task_line}\n\n# Done\n")
+
+
+@then(parsers.parse('the inline input for "{task_title}" should be hidden'))
+def verify_inline_input_hidden(page: Page, task_title: str):
+    row = page.locator(".task-row", has_text=task_title)
+    expect(row.locator("input.weigh-in-input")).to_be_hidden()
+
+
+@when(parsers.parse('I select the "{task_title}" task row'))
+def select_task_row(page: Page, task_title: str):
+    row = page.locator(".task-row", has_text=task_title)
+    row.click()

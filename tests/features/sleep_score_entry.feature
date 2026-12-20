@@ -16,3 +16,10 @@ Feature: Inline Sleep Score Entry on Dashboard
     And I open the add task modal
     And I type "Add Sleep Score" into the task description field
     Then the subtask input placeholder in the add task modal should be "add sleep score"
+  
+  Scenario: Hide inline input for "Add Sleep Score" until the task is selected
+    Given the task file contains an active task "* 12/20 Add Sleep Score"
+    When I load the dashboard page
+    Then the inline input for "Add Sleep Score" should be hidden
+    When I select the "Add Sleep Score" task row
+    Then the "Add Sleep Score" task row should display an inline input with placeholder "add sleep score"

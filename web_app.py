@@ -252,6 +252,55 @@ HTML_TEMPLATE = r"""
             });
         }
 
+        // Track when a modal is closing due to an intentional save
+        const modalSavingState = {
+            addTaskModal: false,
+            editTaskModal: false,
+        };
+
+        function isModalFormDirty(modalId) {
+            const modal = document.getElementById(modalId);
+            if (!modal) return false;
+
+            const inputs = modal.querySelectorAll('input[type="text"], input[type="date"], input[type="time"], textarea');
+            return Array.from(inputs).some(el => {
+                const current = (el.value || '').trim();
+                // Compare against initial value recorded when modal opened
+                const initial = el.dataset.initialValue !== undefined ? el.dataset.initialValue : '';
+                return current !== initial;
+            });
+        }
+
+        function snapshotModalInitialValues(modalId) {
+            const modal = document.getElementById(modalId);
+            if (!modal) return;
+            modal.querySelectorAll('input[type="text"], input[type="date"], input[type="time"], textarea').forEach(el => {
+                el.dataset.initialValue = (el.value || '').trim();
+            });
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            ['addTaskModal', 'editTaskModal'].forEach(modalId => {
+                const modalEl = document.getElementById(modalId);
+                if (!modalEl) return;
+
+                modalEl.addEventListener('shown.bs.modal', () => {
+                    modalSavingState[modalId] = false;
+                    snapshotModalInitialValues(modalId);
+                });
+
+                modalEl.addEventListener('hide.bs.modal', (e) => {
+                    if (modalSavingState[modalId]) return;
+                    if (isModalFormDirty(modalId)) {
+                        const discard = window.confirm("You have unsaved changes. Discard them and close?");
+                        if (!discard) {
+                            e.preventDefault();
+                        }
+                    }
+                });
+            });
+        });
+
         function playImminentAlertSound() {
             try {
                 const AudioContext = window.AudioContext || window.webkitAudioContext;
@@ -1463,6 +1512,7 @@ HTML_TEMPLATE = r"""
                     if (res.ok) {
                         const modalEl = document.getElementById('addTaskModal');
                         const modal = bootstrap.Modal.getInstance(modalEl);
+                        modalSavingState.addTaskModal = true;
                         if (modal) modal.hide();
                         document.getElementById('create-task-form').reset();
 
@@ -1566,6 +1616,7 @@ HTML_TEMPLATE = r"""
                     if (res.ok) {
                         const modalEl = document.getElementById('editTaskModal');
                         const modal = bootstrap.Modal.getInstance(modalEl);
+                        modalSavingState.editTaskModal = true;
                         if (modal) modal.hide();
                     }
                 });

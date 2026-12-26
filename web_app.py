@@ -2935,6 +2935,8 @@ def bad_weather_shift():
         "message": f"Shifted {len(moved)} #sunny-day task(s) due to bad weather."
     })
 
+from utils.board_etl import update_step_goal_from_weight
+
 @app.route("/complete_task", methods=["POST"])
 def complete_task():
     req_data = request.get_json() or {}
@@ -2954,7 +2956,16 @@ def complete_task():
         preserve_subtasks=preserve_subtasks,
         extra_subtask=subtask_entry or None,
     )
-    return jsonify({"status": "ok"})
+
+    step_update = None
+    if "weigh in" in raw_line.lower() and subtask_entry:
+        try:
+            today_weight = float(subtask_entry)
+            step_update = update_step_goal_from_weight(str(TASK_FILE), today_weight)
+        except ValueError:
+            pass
+
+    return jsonify({"status": "ok", "step_update": step_update})
 
 @app.route("/complete_subtask", methods=["POST"])
 def complete_subtask():

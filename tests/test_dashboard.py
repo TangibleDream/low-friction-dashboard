@@ -99,15 +99,19 @@ def verify_handler_parsing(task_file_path, count):
 
     assert len(active_tasks) == count
 
+from datetime import datetime, timedelta
+
 def test_future_tasks_separation(tmp_path):
+    tomorrow = datetime.now() + timedelta(days=1)
+    future_str = f"{tomorrow.month}/{tomorrow.day}"
+
     test_file = tmp_path / "tasks.txt"
     test_file.write_text(
         "! 10:30 - 11:00 Today Sync @admin\n"
-        "? 12/25 Visit Comcast @logistics #focus\n"
+        f"? {future_str} Visit Comcast @logistics #focus\n"
     )
     res = parse_tasks(str(test_file))
-    
-    # 10:30 - 11:00 is today, 12/25 is future
+
     assert len(res["today"]) == 1
     assert len(res["future"]) == 1
     assert res["future"][0]["title"] == "Visit Comcast"

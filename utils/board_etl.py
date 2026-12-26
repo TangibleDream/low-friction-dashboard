@@ -981,4 +981,163 @@ def uncomplete_task(file_path: str, completed_text: str) -> None:
 
         final_lines = normalize_task_lines(active_lines + done_lines)
         path.write_text("\n".join(final_lines) + "\n")
-            
+
+def generate_step_subtasks(target_steps: int) -> list[str]:
+    """Generate Zeno's paradox half-remaining walk milestones (e.g., >= 300 remaining)."""
+    milestones = []
+    current = 0.0
+    while (target_steps - current) >= 300:
+        current = current + (target_steps - current) / 2
+        formatted = str(int(current)) if current.is_integer() else str(int(current * 10) / 10)
+        milestones.append(f"Walk {formatted}")
+    return milestones
+
+def update_step_goal_from_weight(task_file: str, today_weight: float) -> dict | None:
+    path = Path(task_file)
+    if not path.exists():
+        return None
+
+    lines = path.read_text().splitlines()
+    # 1. Scan # Done for (date, weight) pairs from Weigh in entries
+    in_done = False
+    weight_entries = []  # list of (date, weight)
+    prev_step_goals = []
+    pending_weigh_date = None
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("# Done"):
+            in_done = True
+            pending_weigh_date = None
+            continue
+        elif stripped.startswith("#") and in_done:
+            in_done = False
+            pending_weigh_date = None
+
+        if not in_done:
+            continue
+
+        if re.search(r'\bweigh\s+in\b', stripped, re.IGNORECASE):
+            pending_weigh_date = parse_date(stripped)
+            continue
+
+        w_match = re.match(
+            r'^(?:[xX]\s+)?(?:✓|x|X|\*|-)\s*(\d{2,3}(?:\.\d+)?)\s*(?:lbs?|lb)?\s*$',
+            stripped,
+        )
+        if w_match and pending_weigh_date is not None:
+            val = float(w_match.group(1))
+            if 50 <= val <= 500:
+                weight_entries.append((pending_weigh_date.date(), val))
+            pending_weigh_date = None
+            continue
+
+        if re.search(r'\bwalk\b.*\bsteps\b', stripped, re.IGNORECASE):
+            s_match = re.search(r'(\d{4,6})', stripped.replace(",", ""))
+            if s_match:
+                prev_step_goals.append(int(s_match.group(1)))
+
+    today_date = datetime.now().date()
+    prior_entries = [(d, w) for d, w in weight_entries if d < today_date]
+    if not prior_entries:
+        print(f"[step_goal] Skipped: no prior dated weights before {today_date} (found {weight_entries})")
+        return None
+
+    # Pick the latest date strictly before today
+    # Pick the latest date strictly before today
+    prior_entries.sort(key=lambda pair: pair[0])
+    prev_date, prev_weight = prior_entries[-1]
+
+    yesterday_goal = prev_step_goals[-1] if prev_step_goals else None
+    if yesterday_goal is None:
+        for line in lines:
+            s = line.strip()
+            if s.startswith("# Done"):
+                break
+            if s and s[0] in "!*?" and re.search(r'\bwalk\b.*\bsteps\b', s, re.IGNORECASE):
+                m = re.search(r'(\d{4,6})', s.replace(",", ""))
+                if m:
+                    yesterday_goal = int(m.group(1))
+                    break
+        if yesterday_goal is None:
+            yesterday_goal = 10000
+
+    if today_weight > prev_weight:
+        new_goal = yesterday_goal + 1000
+        reason = f"weight up ({prev_weight} → {today_weight}): +1000"
+    elif yesterday_goal > 10000:
+        new_goal = max(10000, yesterday_goal - 1000)
+        reason = f"weight down/same ({prev_weight} → {today_weight}): -1000"
+    else:
+        new_goal = yesterday_goal
+        reason = f"weight down/same ({prev_weight} → {today_weight}): held at {yesterday_goal}"
+        
+    zeno_subtasks = generate_step_subtasks(new_goal)
+
+    new_lines = []
+    in_done = False
+    updating_subtasks = False
+    updated = False
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("# Done"):
+            in_done = True
+            updating_subtasks = False
+            new_lines.append(line)
+            continue
+
+        if updating_subtasks:
+            if line.startswith(" ") or line.startswith("\t"):
+                if stripped.startswith(">") or stripped.startswith("+"):
+                    new_lines.append(line)
+                continue
+            else:
+                updating_subtasks = False
+
+        if not in_done and not updated and stripped and stripped[0] in "!*?":
+            if re.search(r'\bwalk\b.*\bsteps\b', stripped, re.IGNORECASE):
+                updated_line = re.sub(
+                    r'\b\d{1,3}(?:,?\d{3})\b',
+                    str(new_goal),
+                    line,
+                    count=1,
+                )
+                if updated_line == line:
+                    updated_line = f"{line} {new_goal}"
+                new_lines.append(updated_line)
+                for step_label in zeno_subtasks:
+                    new_lines.append(f"  * {step_label}")
+                updating_subtasks = True
+                updated = True
+                continue
+
+        new_lines.append(line)
+
+    yesterday_goal = prev_step_goals[-1] if prev_step_goals else None
+    if yesterday_goal is None:
+        for line in lines:
+            s = line.strip()
+            if s.startswith("# Done"):
+                break
+            if s and s[0] in "!*?" and re.search(r'\bwalk\b.*\bsteps\b', s, re.IGNORECASE):
+                m = re.search(r'(\d{4,6})', s.replace(",", ""))
+                if m:
+                    yesterday_goal = int(m.group(1))
+                    break
+        if yesterday_goal is None:
+            yesterday_goal = 10000
+
+    if updated:
+        path.write_text("\n".join(new_lines) + "\n")
+        return {
+            "prev_weight": prev_weight,
+            "today_weight": today_weight,
+            "yesterday_goal": yesterday_goal,
+            "new_goal": new_goal,
+            "zeno_subtasks": zeno_subtasks,
+            "reason": reason,
+        }
+    print("[step_goal] Skipped: no active #steps task line found above # Done")
+    return None
+           

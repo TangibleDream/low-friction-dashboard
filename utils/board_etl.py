@@ -1,8 +1,9 @@
 import calendar
-import html
-import re
 from datetime import datetime, timedelta
+import html
+import json
 from pathlib import Path
+import re
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
@@ -234,6 +235,126 @@ def insert_date_at_front(raw_line: str, date_str: str) -> str:
         content = stripped[1:].strip()
         return f"{symbol} {date_str} {content}"
     return f"{date_str} {stripped}"# utils/board_etl.py
+
+def load_social_contacts(config_path: str = "social_contacts.json") -> list[str]:
+    """Load personal social contact names from a gitignored JSON file."""
+    path = Path(config_path)
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text())
+        if isinstance(data, list):
+            return [str(name).strip() for name in data if str(name).strip()]
+    except (json.JSONDecodeError, OSError):
+        pass
+    return []
+
+def get_monthly_social_stats(
+    file_path: str,
+    contacts: list[str] | None = None,
+    reference_dt: datetime | None = None,
+) -> dict:
+    """
+    Calculate monthly social interaction percentages from # Done.
+    A day counts as social if any entry on that date contains a whole-word
+    (case-insensitive) match for any name in contacts.
+    """
+    if contacts is None:
+        contacts = load_social_contacts()
+
+    now = reference_dt or datetime.now()
+    today = now.date()
+    current_ym = (today.year, today.month)
+
+    path = Path(file_path)
+    if not path.exists() or not contacts:
+        return {
+            "current_month_key": f"{today.year}-{today.month:02d}",
+            "current_label": today.strftime("%B %Y"),
+            "current_social_days": 0,
+            "current_total_days": today.day,
+            "current_percentage": 0.0,
+            "months": [],
+        }
+
+    pattern = re.compile(
+        r"\b(?:" + "|".join(re.escape(name) for name in contacts) + r")\b",
+        re.IGNORECASE,
+    )
+
+    in_done_section = False
+    last_seen_done_date = None
+    social_days_by_month: dict[tuple[int, int], set] = {}
+
+    for line in path.read_text().splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+
+        if stripped.startswith("# Done"):
+            in_done_section = True
+            continue
+        elif stripped.startswith("#") and in_done_section:
+            in_done_section = False
+            continue
+
+        if not (in_done_section or stripped.startswith("x ") or stripped.startswith("✓ ")):
+            continue
+
+        clean_done = re.sub(r"^(?:x\s*|✓\s*|\*\s*)+", "", stripped).strip()
+        leading_date_match = re.match(
+            r"^(?:[!*?]\s*)?(\d{1,2}/\d{1,2}(?:/\d{2,4})?)(?=$|\s)",
+            clean_done,
+        )
+        done_dt = parse_date(leading_date_match.group(1)) if leading_date_match else None
+        if done_dt:
+            done_date = done_dt.date()
+            if (
+                not re.search(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b", leading_date_match.group(1))
+                and done_date > today
+            ):
+                try:
+                    done_date = done_date.replace(year=done_date.year - 1)
+                except ValueError:
+                    done_date = today
+            last_seen_done_date = done_date
+        else:
+            done_date = last_seen_done_date if last_seen_done_date is not None else today
+
+        if pattern.search(clean_done):
+            ym = (done_date.year, done_date.month)
+            social_days_by_month.setdefault(ym, set()).add(done_date)
+
+    months = []
+    for ym in sorted(social_days_by_month.keys(), reverse=True):
+        year, month = ym
+        social_days = len(social_days_by_month[ym])
+        total_days = today.day if ym == current_ym else calendar.monthrange(year, month)[1]
+        pct = round((social_days / total_days) * 100, 1) if total_days > 0 else 0.0
+        dt_label = datetime(year, month, 1).strftime("%B %Y")
+        months.append(
+            {
+                "month_key": f"{year}-{month:02d}",
+                "label": dt_label,
+                "social_days": social_days,
+                "total_days": total_days,
+                "percentage": pct,
+                "dates": sorted(d.isoformat() for d in social_days_by_month[ym]),
+            }
+        )
+
+    current_entry = next(
+        (m for m in months if m["month_key"] == f"{today.year}-{today.month:02d}"),
+        None,
+    )
+    return {
+        "current_month_key": f"{today.year}-{today.month:02d}",
+        "current_label": today.strftime("%B %Y"),
+        "current_social_days": current_entry["social_days"] if current_entry else 0,
+        "current_total_days": today.day,
+        "current_percentage": current_entry["percentage"] if current_entry else 0.0,
+        "months": months,
+    }
 
 def make_line_today(raw_line: str) -> str:
     now = datetime.now()

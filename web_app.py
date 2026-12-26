@@ -7,6 +7,7 @@ from flask import Flask, render_template_string, Response, request, jsonify
 from utils.board_etl import (
     complete_task as etl_complete_task, 
     delete_line,
+    get_monthly_social_stats,
     make_line_today,
     move_line_to_bottom,
     normalize_task_lines,
@@ -14,14 +15,16 @@ from utils.board_etl import (
     parse_tasks,
     shift_task_with_fib_capacity, 
     toggle_line_focus,
-    uncomplete_task as etl_uncomplete_task 
+    uncomplete_task as etl_uncomplete_task,
+    update_step_goal_from_weight 
 ) 
 import uuid
 from datetime import datetime, timedelta
-from utils.ics_utils import generate_task_ics
 
 app = Flask(__name__)
 TASK_FILE = Path("tasks.txt")
+
+# Templates
 
 HTML_TEMPLATE = r"""
 <!DOCTYPE html>
@@ -744,7 +747,8 @@ HTML_TEMPLATE = r"""
             const stepMonthsBackInput = document.getElementById('stepMonthsBackInput');
             const waterMonthsBackInput = document.getElementById('waterMonthsBackInput');
             const statsModal = document.getElementById('statsModal');
-            let rawVelocityData = { weeks: [], points: [], daily_points: [], monthly_steps: [], monthly_water: [] };
+            const socialMonthsBackInput = document.getElementById('socialMonthsBackInput');
+            let rawVelocityData = { weeks: [], points: [], daily_points: [], monthly_steps: [], monthly_water: [], monthly_social: [] };
 
             const SAVED_ROLLING_KEY = 'fib_velocity_rolling_weeks';
             const savedRolling = localStorage.getItem(SAVED_ROLLING_KEY);
@@ -771,6 +775,7 @@ HTML_TEMPLATE = r"""
                 dailyWeeksBackInput.value = 1;
                 if (stepMonthsBackInput) stepMonthsBackInput.value = 1;
                 if (waterMonthsBackInput) waterMonthsBackInput.value = 1;
+                if (socialMonthsBackInput) socialMonthsBackInput.value = 1;
                 fetch('/api/fib_velocity')
                     .then(res => res.json())
                     .then(data => {
@@ -783,6 +788,10 @@ HTML_TEMPLATE = r"""
                         if (waterMonthsBackInput) {
                             waterMonthsBackInput.max = Math.max((data.monthly_water || []).length, 1);
                         }
+                        if (socialMonthsBackInput) {
+                            socialMonthsBackInput.max = Math.max((data.monthly_social || []).length, 1);
+                        }
+                        renderMonthlySocialRibbon();
                         renderVelocityChart();
                         renderDailyChart();
                         renderMonthlyStepRibbon();
@@ -815,6 +824,33 @@ HTML_TEMPLATE = r"""
                     text.textContent = gridVal;
                     svg.appendChild(text);
                 }
+            }
+
+            function renderMonthlySocialRibbon() {
+                const monthlySocial = rawVelocityData.monthly_social || [];
+                const socialMonthLabel = document.getElementById('socialMonthLabel');
+                const socialFractionText = document.getElementById('socialFractionText');
+                const socialMonthlyPct = document.getElementById('socialMonthlyPct');
+
+                if (monthlySocial.length === 0) {
+                    if (socialMonthLabel) socialMonthLabel.textContent = 'No closed months';
+                    if (socialFractionText) socialFractionText.textContent = '0 / 30 days';
+                    if (socialMonthlyPct) socialMonthlyPct.textContent = '0%';
+                    return;
+                }
+
+                const monthsBack = Math.min(Math.max(parseInt(socialMonthsBackInput.value) || 1, 1), monthlySocial.length);
+                socialMonthsBackInput.value = monthsBack;
+                const targetIdx = monthlySocial.length - monthsBack;
+                const entry = monthlySocial[targetIdx];
+
+                if (socialMonthLabel) socialMonthLabel.textContent = entry.label;
+                if (socialFractionText) socialFractionText.textContent = `${entry.yes_days} / ${entry.total_days} days`;
+                if (socialMonthlyPct) socialMonthlyPct.textContent = `${entry.percentage}%`;
+            }
+
+            if (socialMonthsBackInput) {
+                socialMonthsBackInput.addEventListener('change', renderMonthlySocialRibbon);
             }
 
             function renderMonthlyStepRibbon() {
@@ -1912,6 +1948,21 @@ HTML_TEMPLATE = r"""
                         </div>
                     </div>
 
+                    <!-- Monthly Social Consistency Ribbon (Closed Months Only) -->
+                    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 px-3 py-2 rounded border border-success-subtle gap-2" style="background-color: #162032;">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="fw-bold text-success small text-uppercase">🤝 Monthly Social Consistency</span>
+                            <span class="text-secondary">|</span>
+                            <label for="socialMonthsBackInput" class="form-label mb-0 small text-secondary fw-semibold">Months Back:</label>
+                            <input type="number" id="socialMonthsBackInput" class="form-control form-control-sm bg-dark text-success border-secondary text-center fw-bold" style="width: 72px;" min="1" max="24" value="1">
+                            <span class="badge bg-dark border border-secondary text-light" id="socialMonthLabel">--</span>
+                        </div>
+                        <div class="d-flex align-items-center gap-3">
+                            <span class="small text-muted" id="socialFractionText">0 / 30 days</span>
+                            <span class="badge bg-success text-light fw-bold fs-6" id="socialMonthlyPct">0%</span>
+                        </div>
+                    </div>
+
                     <!-- Top Chart: Weekly Rolling Trend -->
                     <div class="d-flex justify-content-between align-items-center mb-2 bg-slate-800 p-2 rounded border border-secondary" style="background-color: #1e293b;">
                         <div class="d-flex align-items-center gap-2">
@@ -2673,10 +2724,12 @@ def sort_tasks(tasks: list) -> list:
 @app.route("/")
 def index():
     data = parse_tasks(str(TASK_FILE))
+    social_stats = get_monthly_social_stats(str(TASK_FILE))
     data["today_iso"] = datetime.now().strftime("%Y-%m-%d")
     return render_template_string(
         HTML_TEMPLATE.replace("{% include 'board_partial.html' %}", PARTIAL_TEMPLATE), 
-        data=data
+        data=data,
+        social_stats=social_stats,
     )
 
 @app.route("/add_task", methods=["POST"])
@@ -2757,7 +2810,8 @@ def get_fib_velocity():
             "points": [],
             "daily_points": [],
             "monthly_steps": [],
-            "monthly_water": []
+            "monthly_water": [],
+            "monthly_social": []
         })
     
     content = TASK_FILE.read_text()
@@ -2806,6 +2860,19 @@ def get_fib_velocity():
                 water_dates_by_month.setdefault(ym_key, set()).add(item_date)
 
     now = datetime.now()
+    current_month_key = f"{now.year}-{now.month:02d}"
+    raw_social = get_monthly_social_stats(str(TASK_FILE))
+    monthly_social = [
+        {
+            "month": m["month_key"],
+            "label": datetime.strptime(m["month_key"], "%Y-%m").strftime("%b %Y"),
+            "yes_days": m["social_days"],
+            "total_days": m["total_days"],
+            "percentage": m["percentage"],
+        }
+        for m in sorted(raw_social.get("months", []), key=lambda x: x["month_key"])
+        if m["month_key"] < current_month_key
+    ]
     current_ym = (now.year, now.month)
     monthly_steps = []
     for (yr, mo) in sorted(step_dates_by_month.keys()):
@@ -2842,7 +2909,8 @@ def get_fib_velocity():
             "points": [],
             "daily_points": [],
             "monthly_steps": monthly_steps,
-            "monthly_water": monthly_water
+            "monthly_water": monthly_water,
+            "monthly_social": monthly_social
         })
     
     today = datetime.now().date()
@@ -2886,7 +2954,8 @@ def get_fib_velocity():
         "points": values,
         "daily_points": daily_values,
         "monthly_steps": monthly_steps,
-        "monthly_water": monthly_water
+        "monthly_water": monthly_water,
+        "monthly_social": monthly_social
     })
 
 @app.route("/bad_weather_shift", methods=["POST"])
@@ -2934,8 +3003,6 @@ def bad_weather_shift():
         "count": len(moved),
         "message": f"Shifted {len(moved)} #sunny-day task(s) due to bad weather."
     })
-
-from utils.board_etl import update_step_goal_from_weight
 
 @app.route("/complete_task", methods=["POST"])
 def complete_task():

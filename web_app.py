@@ -520,7 +520,7 @@ HTML_TEMPLATE = r"""
                     const titleClass = isFirstOfDay ? 'fw-semibold text-info' : 'fw-semibold';
                     const tagBadges = m.tags
                         .filter(t => t !== 'focus' && t !== 'preserve_subtasks' && !t.startsWith('fib:'))
-                        .map(t => `<span class="badge bg-dark border ${tagsList.includes(t) ? 'border-info text-info' : 'border-secondary text-light'} ms-1">#${t}</span>`)
+                        .map(t => `<span class="badge bg-dark border ${tagsList.includes(t) ? 'border-info text-info' : 'border-secondary text-light'} ms-1 tag-filter-pill" data-tag="${t}" style="cursor: pointer;" title="Filter agenda by #${t}">#${t}</span>`)
                         .join('');
 
                     const actionBtn = m.isToday
@@ -588,9 +588,22 @@ HTML_TEMPLATE = r"""
 
         document.addEventListener('click', (e) => {
             const row = e.target.closest('.task-row');
+            // DELETE these lines from top-level:
+            const clickedInsideFilter = e.target.closest('#tag-filter-form');
+            const clickedInsideAgenda = e.target.closest('#filtered-agenda-container');
+            const clickedInsideModal = e.target.closest('.modal');
+            const clickedTagPill = e.target.closest('.tag-filter-pill');
+
+            if (!clickedInsideFilter) {
+                hideTagDropdown();
+            }
+
+            if (activeTagFilterTerms.length > 0 && !clickedInsideFilter && !clickedInsideAgenda && !clickedInsideModal && !clickedTagPill) {
+                resetTagAgendaFilter();
+            }
             if (!row) return;
             // Ignore clicks on action buttons or inside the input itself
-            if (e.target.closest('button, a, .weigh-in-group')) return;
+            if (e.target.closest('button, a, .weigh-in-group, .tag-filter-pill')) return;
 
             const alreadySelected = row.classList.contains('is-selected');
             document.querySelectorAll('.task-row.is-selected').forEach(r => r.classList.remove('is-selected'));
@@ -638,6 +651,22 @@ HTML_TEMPLATE = r"""
             }
         });
 
+        document.addEventListener('click', (e) => {
+            const tagPill = e.target.closest('.tag-filter-pill');
+            if (!tagPill) return;
+
+            e.stopPropagation();
+            const tag = (tagPill.getAttribute('data-tag') || '').replace(/^#/, '').trim().toLowerCase();
+            if (!tag) return;
+
+            const filterInput = document.getElementById('tag-filter-input');
+            if (filterInput) {
+                filterInput.value = tag;
+            }
+            hideTagDropdown();
+            applyTagAgendaFilter([tag]);
+        });
+
         const alertedTimes = new Set();
 
         function updateTimeBadgeProximity() {
@@ -675,6 +704,9 @@ HTML_TEMPLATE = r"""
                     el.classList.add('time-distant');
                 }
             });
+        }
+        if (activeTagFilterTerms.length > 0) {
+            applyTagAgendaFilter(activeTagFilterTerms);
         }
 
         document.addEventListener('DOMContentLoaded', () => {
@@ -728,6 +760,9 @@ HTML_TEMPLATE = r"""
                         container.innerHTML = html;
                         initTooltips();
                         updateTimeBadgeProximity();
+                        if (activeTagFilterTerms.length > 0) {
+                            applyTagAgendaFilter(activeTagFilterTerms);
+                        }
                     }
                 })
                 .catch(err => console.error("Auto-refresh error:", err));
@@ -1374,7 +1409,7 @@ HTML_TEMPLATE = r"""
             }
 
             const taskRow = e.target.closest('.task-row');
-            if (taskRow) {
+            if (taskRow && !e.target.closest('.tag-filter-pill')) {
                 fetch('/toggle_focus', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -2158,7 +2193,10 @@ PARTIAL_TEMPLATE = """
                                 <td class="align-top">
                                     {% for tag in t.tags %}
                                         {% if tag != 'focus' and tag != 'preserve_subtasks' and not tag.startswith('fib:') %}
-                                            <span class="badge bg-dark border border-secondary text-light">#{{ tag }}</span>
+                                            <span class="badge bg-dark border border-secondary text-light tag-filter-pill"
+                                                data-tag="{{ tag }}"
+                                                style="cursor: pointer;"
+                                                title="Filter agenda by #{{ tag }}">#{{ tag }}</span>
                                         {% endif %}
                                     {% endfor %}
                                 </td>
@@ -2341,7 +2379,10 @@ PARTIAL_TEMPLATE = """
                                 <td class="align-top" style="width: 10%">
                                     {% for tag in t.tags %}
                                         {% if tag != 'focus' and tag != 'preserve_subtasks' and not tag.startswith('fib:') %}
-                                            <span class="badge bg-dark border border-secondary text-light mb-1">#{{ tag }}</span>
+                                            <span class="badge bg-dark border border-secondary text-light tag-filter-pill"
+                                                data-tag="{{ tag }}"
+                                                style="cursor: pointer;"
+                                                title="Filter agenda by #{{ tag }}">#{{ tag }}</span>
                                         {% endif %}
                                     {% endfor %}
                                 </td>
@@ -2457,7 +2498,10 @@ PARTIAL_TEMPLATE = """
                             {% if t.contexts %}<span class="badge bg-secondary ms-2">@{{ t.contexts[0] }}</span>{% endif %}
                             {% for tag in t.tags %}
                                 {% if tag != 'focus' and tag != 'preserve_subtasks' and not tag.startswith('fib:') %}
-                                    <span class="badge bg-dark border border-secondary text-light ms-1">#{{ tag }}</span>
+                                    <span class="badge bg-dark border border-secondary text-light tag-filter-pill"
+                                        data-tag="{{ tag }}"
+                                        style="cursor: pointer;"
+                                        title="Filter agenda by #{{ tag }}">#{{ tag }}</span>
                                 {% endif %}
                             {% endfor %}
                         </div>
@@ -2508,7 +2552,10 @@ PARTIAL_TEMPLATE = """
                                 {% if t.contexts %}<span class="badge bg-secondary ms-2">@{{ t.contexts[0] }}</span>{% endif %}
                                 {% for tag in t.tags %}
                                     {% if tag != 'focus' and tag != 'preserve_subtasks' and not tag.startswith('fib:') %}
-                                        <span class="badge bg-dark border border-secondary text-light ms-1">#{{ tag }}</span>
+                                        <span class="badge bg-dark border border-secondary text-light tag-filter-pill"
+                                            data-tag="{{ tag }}"
+                                            style="cursor: pointer;"
+                                            title="Filter agenda by #{{ tag }}">#{{ tag }}</span>
                                     {% endif %}
                                 {% endfor %}
                             </div>

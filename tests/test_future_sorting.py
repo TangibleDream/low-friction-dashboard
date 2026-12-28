@@ -9,9 +9,14 @@ def test_future_tasks_sorted_chronologically_by_date_and_time(tmp_path):
     in_2_days = now + timedelta(days=2)
     in_5_days = now + timedelta(days=5)
 
-    d1 = f"{in_1_day.month}/{in_1_day.day}"
-    d2 = f"{in_2_days.month}/{in_2_days.day}"
-    d5 = f"{in_5_days.month}/{in_5_days.day}"
+    def fmt_date(dt: datetime) -> str:
+        if dt.year != now.year:
+            return f"{dt.month}/{dt.day}/{dt.strftime('%y')}"
+        return f"{dt.month}/{dt.day}"
+
+    d1 = fmt_date(in_1_day)
+    d2 = fmt_date(in_2_days)
+    d5 = fmt_date(in_5_days)
 
     task_file = tmp_path / "tasks.txt"
     task_file.write_text(

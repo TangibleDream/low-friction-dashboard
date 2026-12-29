@@ -2239,7 +2239,7 @@ PARTIAL_TEMPLATE = """
     <!-- Schedule Structure Table (Today) -->
     <div class="card mb-4 shadow-sm">
         <div class="card-header fw-bold text-uppercase text-secondary fs-6 d-flex justify-content-between align-items-center">
-            <span>Today's Schedule Structure</span>
+            <span>Today's Schedule Structure <span class="badge bg-dark border border-secondary text-info ms-1">{{ data.get('today_label', '') }}</span></span>
             <div class="d-flex align-items-center gap-2">
                 <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2" 
                     title="Completed Fibonacci Velocity Today">
@@ -2304,7 +2304,21 @@ PARTIAL_TEMPLATE = """
                                             <span class="badge badge-fluid">FLUID</span>
                                         {% endif %}
                                     </td>
-                                    <td class="time-badge text-info fw-semibold align-top" style="white-space: nowrap;" data-time-str="{{ t.time }}">{{ t.display_time }}</td>
+                                    {% set today_iso = data.get('today_iso', '') %}
+                                    {% set is_overdue = t.parsed_date and t.parsed_date.strftime('%Y-%m-%d') < today_iso %}
+                                    {% set has_time = t.time and ':' in t.time %}
+                                    
+                                    <td class="time-badge align-top" style="white-space: nowrap;" data-time-str="{{ t.time }}">
+                                        {% if is_overdue %}
+                                            <span class="badge bg-danger-subtle text-danger border border-danger-subtle" title="Overdue from prior day">
+                                                {{ t.parsed_date.strftime('%a %m/%d') }}{% if has_time %} {{ t.time }}{% endif %}
+                                            </span>
+                                        {% elif has_time %}
+                                            <span class="text-info fw-semibold">{{ t.time }}</span>
+                                        {% else %}
+                                            <span class="text-muted small">—</span>
+                                        {% endif %}
+                                    </td>
                                     <td class="align-top">
                                         {% if t.contexts %}
                                             <span class="badge bg-secondary">@{{ t.contexts[0] }}</span>
@@ -2474,7 +2488,21 @@ PARTIAL_TEMPLATE = """
                                                 <span class="badge badge-fluid">FLUID</span>
                                             {% endif %}
 
-                                            <span class="time-badge text-info fw-semibold ms-1 d-sm-none" style="white-space: nowrap;" data-time-str="{{ t.time }}">{{ t.display_time or 'Flexible' }}</span>
+                                            {% set today_iso = data.get('today_iso', '') %}
+                                            {% set is_overdue = t.parsed_date and t.parsed_date.strftime('%Y-%m-%d') < today_iso %}
+                                            {% set has_time = t.time and ':' in t.time %}
+
+                                            <td class="time-badge align-top" style="white-space: nowrap;" data-time-str="{{ t.time }}">
+                                                {% if is_overdue %}
+                                                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle" title="Overdue from prior day">
+                                                        {{ t.parsed_date.strftime('%a %m/%d') }}{% if has_time %} {{ t.time }}{% endif %}
+                                                    </span>
+                                                {% elif has_time %}
+                                                    <span class="text-info fw-semibold">{{ t.time }}</span>
+                                                {% else %}
+                                                    <span class="text-muted small">—</span>
+                                                {% endif %}
+                                            </td>
 
                                             {% if t.contexts %}
                                                 <span class="badge bg-secondary ms-1 d-sm-none">@{{ t.contexts[0] }}</span>
@@ -2948,7 +2976,9 @@ def sort_tasks(tasks: list) -> list:
 def index():
     data = parse_tasks(str(TASK_FILE))
     social_stats = get_monthly_social_stats(str(TASK_FILE))
-    data["today_iso"] = datetime.now().strftime("%Y-%m-%d")
+    now = datetime.now()
+    data["today_iso"] = now.strftime("%Y-%m-%d")
+    data["today_label"] = now.strftime("%a %m/%d")  # e.g., "Tue 12/29"
     return render_template_string(
         HTML_TEMPLATE.replace("{% include 'board_partial.html' %}", PARTIAL_TEMPLATE), 
         data=data,
@@ -3509,7 +3539,9 @@ def move_to_bottom():
 @app.route("/partial")
 def partial():
     data = parse_tasks(str(TASK_FILE))
-    data["today_iso"] = datetime.now().strftime("%Y-%m-%d")
+    now = datetime.now()
+    data["today_iso"] = now.strftime("%Y-%m-%d")
+    data["today_label"] = now.strftime("%a %m/%d")  # e.g., "Tue 12/29"
     return render_template_string(PARTIAL_TEMPLATE, data=data)
 
 @app.route("/shift_task", methods=["POST"])

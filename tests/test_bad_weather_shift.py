@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from utils.board_etl import parse_tasks
+from conftest import fmt_date
 
 
 def test_stormcloud_button_renders_on_dashboard(client):
@@ -16,9 +17,9 @@ def test_bad_weather_shift_moves_only_sunny_day_tasks_with_fib_capacity(client):
     now = datetime.now()
     today_str = f"{now.month}/{now.day}"
     tomorrow = now + timedelta(days=1)
-    tomorrow_str = f"{tomorrow.month}/{tomorrow.day}"
+    tomorrow_str = fmt_date(tomorrow)
     day_after = now + timedelta(days=2)
-    day_after_str = f"{day_after.month}/{day_after.day}"
+    day_after_str = fmt_date(day_after)
 
     # Seed last closed week's completed tasks so daily avg = 7 / 7 = 1.0 (cap = 1.1)
     # No—use 35 total so daily avg = 5.0 (cap = 5.5)
@@ -47,4 +48,3 @@ def test_bad_weather_shift_moves_only_sunny_day_tasks_with_fib_capacity(client):
     today_titles = [t["title"] for t in parsed["today"]]
     assert "Clean desk" in today_titles
     assert "Mow lawn" not in today_titles
-    

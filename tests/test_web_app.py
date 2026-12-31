@@ -3,6 +3,7 @@ import calendar
 from datetime import datetime
 from datetime import datetime, timedelta
 from utils.board_etl import complete_task
+from conftest import fmt_date
 
 today_str = f"{datetime.now().month}/{datetime.now().day}"
 
@@ -120,7 +121,7 @@ def test_complete_daily_task_route(client):
     
     # Calculate tomorrow using real timedelta calendar arithmetic
     tomorrow_dt = datetime.now() + timedelta(days=1)
-    tomorrow_str = f"{tomorrow_dt.month}/{tomorrow_dt.day}"
+    tomorrow_str = fmt_date(tomorrow_dt)
 
     # Confirm recurring task spawned for tomorrow
     assert f"* {tomorrow_str} Check for ripe figs #Daily" in content
@@ -428,7 +429,7 @@ def test_recurring_task_copies_preserve_subtasks_tag(client):
 
     # Confirm recurring copy created for tomorrow retains #preserve_subtasks
     next_dt = now + timedelta(days=1)
-    next_date_str = f"{next_dt.month}/{next_dt.day}"
+    next_date_str = fmt_date(next_dt)
     assert f"* {next_date_str} Daily Songs #daily #preserve_subtasks" in content
 
 def test_render_obsidian_link_in_subtask(client):

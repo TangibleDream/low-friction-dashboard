@@ -1,5 +1,6 @@
 import pytest
 from datetime import datetime, timedelta
+from conftest import fmt_date
 from utils.board_etl import (
     complete_task,
     delete_line,
@@ -33,7 +34,7 @@ def test_complete_capitalized_daily_recurring_task(tmp_path):
 
     content = task_file.read_text()
     tomorrow = datetime.now() + timedelta(days=1)
-    tomorrow_str = f"{tomorrow.month}/{tomorrow.day}"
+    tomorrow_str = fmt_date(tomorrow)
 
     # Verify tomorrow's recurring instance is present and focus is stripped
     assert f"! {tomorrow_str} 10:00 Walk 11K steps #Daily" in content
@@ -51,7 +52,7 @@ def test_complete_daily_task_not_found_fails_gracefully(tmp_path):
 
     content = task_file.read_text()
     tomorrow = datetime.now() + timedelta(days=1)
-    tomorrow_str = f"{tomorrow.month}/{tomorrow.day}"
+    tomorrow_str = fmt_date(tomorrow)
 
     # THIS ASSERTION WILL FAIL currently because line matching is case-sensitive
     assert f"! {tomorrow_str} 10:00 Walk 11K steps" in content
@@ -67,7 +68,7 @@ def test_complete_daily_task_with_html_escaped_payload(tmp_path):
 
     content = task_file.read_text()
     tomorrow = datetime.now() + timedelta(days=1)
-    tomorrow_str = f"{tomorrow.month}/{tomorrow.day}"
+    tomorrow_str = fmt_date(tomorrow)
 
     assert f"- {tomorrow_str} Check for ripe figs & herbs #Daily" in content
     assert "x - 10/17 Check for ripe figs & herbs #Daily" in content
@@ -185,7 +186,7 @@ def test_complete_task_end_to_end_daily(tmp_path):
     lines = content.splitlines()
 
     tomorrow = datetime.now() + timedelta(days=1)
-    tomorrow_str = f"{tomorrow.month}/{tomorrow.day}"
+    tomorrow_str = fmt_date(tomorrow)
 
     # 1. Assert recurring line was generated for tomorrow before # Done
     assert f"* {tomorrow_str} Check for ripe figs #Daily" in content or f"{tomorrow_str} Check for ripe figs #Daily" in content
@@ -239,7 +240,7 @@ def test_complete_x_days_recurring_task(tmp_path):
 
     content = task_file.read_text()
     two_days_out = datetime.now() + timedelta(days=2)
-    expected_date = f"{two_days_out.month}/{two_days_out.day}"
+    expected_date = fmt_date(two_days_out)
 
     # Confirm dynamic date incremented by 2 days
     assert f"* {expected_date} Check fig tree soil #2-Days" in content
@@ -354,10 +355,10 @@ def test_parse_task_with_obsidian_markdown_link(tmp_path):
 def test_shift_line_to_tomorrow():
     now = datetime.now()
     tomorrow = now + timedelta(days=1)
-    tomorrow_str = f"{tomorrow.month}/{tomorrow.day}"
+    tomorrow_str = fmt_date(tomorrow)
 
     shifted = shift_line_to_tomorrow(f"* {now.month}/{now.day} Scheduled item")
-    assert shifted == f"* {tomorrow_str} Scheduled item"
+    assert shifted == f"* {fmt_date(tomorrow)} Scheduled item"
 
 def test_toggle_line_focus(tmp_path):
     task_file = tmp_path / "tasks.txt"

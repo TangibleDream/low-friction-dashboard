@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 import pytest
 import web_app
+from conftest import fmt_date
 from utils.board_etl import parse_tasks
 
 
@@ -40,7 +41,7 @@ def test_shift_moves_to_tomorrow_when_under_fib_cap(client):
 
     assert payload["days_moved"] == 1
     assert payload["message"] == "The task was moved to tomorrow"
-    assert f"* {tomorrow.month}/{tomorrow.day} Write Unit Tests #fib:2" in test_file.read_text()
+    assert f"* {fmt_date(tomorrow)} Write Unit Tests #fib:2" in test_file.read_text()
 
 
 def test_shift_skips_overloaded_days_until_capacity_fits(client):
@@ -62,9 +63,9 @@ def test_shift_skips_overloaded_days_until_capacity_fits(client):
     # day_3 has 1 pt  (1 + 3 = 4 <= 4.4 -> fits!)
     today_task = f"* {today.month}/{today.day} Refactor Parser #fib:3"
     existing_future = [
-        f"* {day_1.month}/{day_1.day} Existing Day 1 #fib:2",
-        f"* {day_2.month}/{day_2.day} Existing Day 2 #fib:3",
-        f"* {day_3.month}/{day_3.day} Existing Day 3 #fib:1",
+        f"* {fmt_date(day_1)} Existing Day 1 #fib:2",
+        f"* {fmt_date(day_2)} Existing Day 2 #fib:3",
+        f"* {fmt_date(day_3)} Existing Day 3 #fib:1",
     ]
 
     test_file.write_text(

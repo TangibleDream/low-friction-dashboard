@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from utils.board_etl import parse_tasks
+from utils.board_etl import parse_tasks, make_line_today
 
 
 def test_future_tasks_sorted_chronologically_by_date_and_time(tmp_path):
@@ -39,3 +39,9 @@ def test_future_tasks_sorted_chronologically_by_date_and_time(tmp_path):
         "Two Days Out",
         "Far Future Low Ord",
     ]
+
+def test_make_line_today_strips_future_year_suffix():
+    now = datetime.now()
+    expected = f"* {now.month}/{now.day} New Year Task"
+    assert make_line_today("* 1/5/27 New Year Task") == expected
+    assert make_line_today("* 1/5/2027 New Year Task") == expected

@@ -1,5 +1,6 @@
 import pytest
-
+from conftest import fmt_date
+from datetime import datetime, timedelta
 
 def test_export_ics_timed_future_task(client):
     test_client, _ = client
@@ -40,11 +41,10 @@ def test_export_ics_missing_raw_returns_400(client):
 
 def test_future_task_renders_ics_button(client):
     test_client, test_file = client
-    test_file.write_text("* 12/31/26 Year-End Review #planning\n\n# Done\n")
+    test_file.write_text(f"* {fmt_date(datetime.now() + timedelta(days=5))} Year-End Review #planning\n\n# Done\n")
 
     resp = test_client.get("/")
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
     assert "btn-export-ics" in html
     assert "/export_ics?raw=" in html
-    

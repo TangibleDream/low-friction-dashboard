@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 import pytest
 import web_app
+from conftest import fmt_date
 
 
 @pytest.fixture
@@ -21,7 +22,7 @@ def test_weigh_in_renders_disabled_done_and_records_weight_as_subtask(client):
     tomorrow_str = (
         f"{tomorrow.month}/{tomorrow.day}/{str(tomorrow.year)[-2:]}"
         if tomorrow.year != now.year
-        else f"{tomorrow.month}/{tomorrow.day}"
+        else fmt_date(tomorrow)
     )
 
     raw_line = f"* {today_str} Weigh in #daily #fib:1 #focus"

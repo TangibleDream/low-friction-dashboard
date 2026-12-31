@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 import pytest
 import web_app
+from conftest import fmt_date
 from utils.board_etl import complete_task, delete_line, normalize_task_lines, uncomplete_task
 
 
@@ -44,7 +45,7 @@ def test_complete_and_uncomplete_recurring_task_does_not_double(client):
     now = datetime.now()
     today_str = f"{now.month}/{now.day}"
     tomorrow = now + timedelta(days=1)
-    tomorrow_str = f"{tomorrow.month}/{tomorrow.day}"
+    tomorrow_str = fmt_date(tomorrow)
 
     original_line = f"* {today_str} Draw a Doodle #daily #fib:1"
     test_file.write_text(f"{original_line}\n# Done\n")
@@ -72,7 +73,7 @@ def test_double_complete_request_does_not_spawn_duplicate_tomorrow(tmp_path):
     now = datetime.now()
     today_str = f"{now.month}/{now.day}"
     tomorrow = now + timedelta(days=1)
-    tomorrow_str = f"{tomorrow.month}/{tomorrow.day}"
+    tomorrow_str = fmt_date(tomorrow)
 
     raw_line = f"* {today_str} Draw a Doodle #daily #fib:1"
     test_file.write_text(f"{raw_line}\n# Done\n")

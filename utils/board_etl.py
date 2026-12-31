@@ -356,15 +356,13 @@ def get_monthly_social_stats(
         "months": months,
     }
 
-def make_line_today(raw_line: str) -> str:
-    now = datetime.now()
-    today_str = f"{now.month}/{now.day}"
-    
-    date_match = re.search(r'(?<!\d:)\b(\d{1,2}/\d{1,2})\b(?!\:\d{2})', raw_line)
-    if date_match:
-        return raw_line[:date_match.start(1)] + today_str + raw_line[date_match.end(1):]
-        
-    return f"{raw_line.strip()} {today_str}"
+def make_line_today(line: str) -> str:
+    today = datetime.now()
+    today_str = f"{today.month}/{today.day}"
+    date_pattern = r'\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b'
+    if re.search(date_pattern, line):
+        return re.sub(date_pattern, today_str, line, count=1)
+    return f"{line.rstrip()} {today_str}"
 
 def move_line_to_bottom(file_path: str, raw_line: str) -> None:
     path = Path(file_path)
@@ -871,20 +869,22 @@ def shift_line_to_tomorrow(raw_line: str) -> str:
     now = datetime.now()
     today_date = now.date()
     tomorrow_date = today_date + timedelta(days=1)
-    
-    date_match = re.search(r'(?<!\d:)\b(\d{1,2}/\d{1,2})\b(?!\:\d{2})', raw_line)
-    
+
+    date_match = re.search(r'(?<!\d:)\b(\d{1,2}/\d{1,2}(?:/\d{2,4})?)\b(?!\:\d{2})', raw_line)
+
     if date_match:
-        month, day = map(int, date_match.group(1).split('/'))
+        parts = list(map(int, date_match.group(1).split('/')))
+        month, day = parts[0], parts[1]
+        year = (2000 + parts[2] if parts[2] < 100 else parts[2]) if len(parts) == 3 else now.year
         try:
-            current_dt = datetime(now.year, month, day).date()
+            current_dt = datetime(year, month, day).date()
             next_dt = current_dt + timedelta(days=1)
-            new_date_str = f"{next_dt.month}/{next_dt.day}"
+            new_date_str = f"{next_dt.month}/{next_dt.day}/{next_dt.strftime('%y')}" if next_dt.year != now.year else f"{next_dt.month}/{next_dt.day}"
             return raw_line[:date_match.start(1)] + new_date_str + raw_line[date_match.end(1):]
         except ValueError:
             pass
-            
-    tomorrow_str = f"{tomorrow_date.month}/{tomorrow_date.day}"
+
+    tomorrow_str = f"{tomorrow_date.month}/{tomorrow_date.day}/{tomorrow_date.strftime('%y')}" if tomorrow_date.year != now.year else f"{tomorrow_date.month}/{tomorrow_date.day}"
     return f"{raw_line.strip()} {tomorrow_str}"
 
 def get_last_week_daily_fib_avg(file_path: str, reference_dt: datetime = None) -> float:

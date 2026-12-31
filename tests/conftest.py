@@ -1,4 +1,10 @@
 import pytest
+from datetime import datetime
+
+def fmt_date(dt: datetime) -> str:
+    if dt.year != datetime.now().year:
+        return f"{dt.month}/{dt.day}/{dt.strftime('%y')}"
+    return f"{dt.month}/{dt.day}"
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):

@@ -4,6 +4,7 @@ from pytest_bdd import scenario, given, when, then, parsers
 
 from utils.board_etl import parse_tasks
 from watcher import TaskFileHandler
+from conftest import fmt_date
 
 
 @scenario('features/dashboard.feature', 'Categorize tasks with dates and standalone wait tags')
@@ -103,7 +104,7 @@ from datetime import datetime, timedelta
 
 def test_future_tasks_separation(tmp_path):
     tomorrow = datetime.now() + timedelta(days=1)
-    future_str = f"{tomorrow.month}/{tomorrow.day}"
+    future_str = fmt_date(tomorrow)
 
     test_file = tmp_path / "tasks.txt"
     test_file.write_text(

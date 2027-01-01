@@ -290,6 +290,42 @@ HTML_TEMPLATE = r"""
 
     <script>
         let evtSource;
+        let resynchRowLimit = Math.max(1, parseInt(localStorage.getItem('resynch_row_limit') || '2', 10) || 2);
+
+        function applyResynchRowLimit() {
+            document.querySelectorAll('.resynch-stats-widget').forEach(widget => {
+                const input = widget.querySelector('.resynch-rows-input');
+                if (input && document.activeElement !== input) {
+                    input.value = resynchRowLimit;
+                }
+                widget.querySelectorAll('.resynch-weight-row').forEach((row, idx) => {
+                    row.classList.toggle('d-none', idx >= resynchRowLimit);
+                });
+            });
+        }
+
+        function handleResynchRowInput(e) {
+            if (e.target && e.target.classList.contains('resynch-rows-input')) {
+                const val = Math.max(1, parseInt(e.target.value, 10) || 2);
+                resynchRowLimit = val;
+                localStorage.setItem('resynch_row_limit', String(val));
+                applyResynchRowLimit();
+            }
+        }
+
+        document.addEventListener('input', handleResynchRowInput);
+        document.addEventListener('change', handleResynchRowInput);
+
+        document.addEventListener('change', (e) => {
+            if (e.target && e.target.classList.contains('resynch-rows-input')) {
+                let val = parseInt(e.target.value, 10) || 2;
+                if (val < 1) val = 1;
+                resynchRowLimit = val;
+                e.target.value = val;
+                localStorage.setItem('resynch_row_limit', String(val));
+                applyResynchRowLimit();
+            }
+        });
 
         function disposeTooltips() {
             const tooltips = document.querySelectorAll('.tooltip');
@@ -2353,6 +2389,44 @@ PARTIAL_TEMPLATE = """
                                                     autocomplete="off">
                                             </div>
                                         {% endif %}
+                                        {% if lower_title == 'resynch calendar' %}
+                                            {% set hw = data.get('historical_weights', []) %}
+                                            <div class="mt-2 p-2 rounded border border-secondary-subtle bg-dark resynch-stats-widget"
+                                                onclick="event.stopPropagation();"
+                                                style="max-width: 280px;">
+                                                <div class="d-flex justify-content-between align-items-center mb-1 gap-2">
+                                                    <span class="small fw-bold text-info text-uppercase">📊 Metrics</span>
+                                                    <div class="input-group input-group-sm" style="width: 105px;">
+                                                        <span class="input-group-text bg-dark border-secondary text-secondary py-0 px-1 small">Rows</span>
+                                                        <input type="number"
+                                                            class="form-control bg-dark text-info border-secondary text-center fw-bold py-0 px-1 resynch-rows-input"
+                                                            min="1"
+                                                            max="60"
+                                                            value="2">
+                                                    </div>
+                                                </div>
+                                                <table class="table table-dark table-sm table-bordered border-secondary mb-0 small resynch-stats-table">
+                                                    <thead>
+                                                        <tr class="text-secondary">
+                                                            <th>Date</th>
+                                                            <th class="text-end">Weight</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        {% for entry in hw %}
+                                                            <tr class="resynch-weight-row{% if loop.index > 2 %} d-none{% endif %}">
+                                                                <td>{{ entry.date }}</td>
+                                                                <td class="text-end fw-semibold text-light">{{ entry.weight }}</td>
+                                                            </tr>
+                                                        {% else %}
+                                                            <tr>
+                                                                <td colspan="2" class="text-muted fst-italic text-center">No weights logged</td>
+                                                            </tr>
+                                                        {% endfor %}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        {% endif %}
                                         {% if t.subtasks %}
                                             <ul class="list-unstyled ms-2 mt-2 mb-0 small">
                                                 {% for sub in t.subtasks %}
@@ -2955,6 +3029,86 @@ def render_links(text: str) -> str:
 
 app.jinja_env.filters['render_links'] = render_links
 
+def get_historical_weights(file_path: str) -> list:
+    """
+    Scans # Done in tasks.txt for completed 'Weigh in' entries and returns
+    a list of dicts sorted newest-first: [{"date": "12/31", "weight": "194.3"}, ...]
+    """
+    path = Path(file_path)
+    if not path.exists():
+        return []
+
+    lines = path.read_text().splitlines()
+    in_done = False
+    now = datetime.now()
+    entries = []
+
+    current_date_obj = None
+    current_date_str = None
+    in_weigh_in_parent = False
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("# Done"):
+            in_done = True
+            continue
+        elif stripped.startswith("#") and in_done:
+            in_done = False
+            continue
+
+        if not in_done or not stripped:
+            continue
+
+        # 1. FIRST: check if this line is a weight belonging to the previous "Weigh in" line
+        if in_weigh_in_parent:
+            w_match = re.match(
+                r'^(?:x\s*|✓\s*|[-*]\s*)*(\d{2,3}(?:\.\d+)?)\s*(?:lbs?|lb)?$',
+                stripped,
+                re.IGNORECASE,
+            )
+            if w_match and current_date_obj:
+                entries.append({
+                    "date": current_date_str,
+                    "weight": w_match.group(1),
+                    "sort_key": current_date_obj,
+                })
+                in_weigh_in_parent = False
+                continue
+
+        # 2. Otherwise, parse it as a top-level done entry
+        in_weigh_in_parent = "weigh in" in stripped.lower()
+        date_match = re.search(r'(?<!\d:)\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b(?!\:\d{2})', stripped)
+        if date_match:
+            m, d = int(date_match.group(1)), int(date_match.group(2))
+            y_raw = date_match.group(3)
+            if y_raw:
+                y = int(y_raw)
+                y = 2000 + y if y < 100 else y
+            else:
+                y = now.year if m <= now.month else now.year - 1
+            try:
+                current_date_obj = datetime(y, m, d).date()
+            except ValueError:
+                current_date_obj = now.date()
+            current_date_str = f"{m}/{d}/{str(y)[-2:]}" if y != now.year else f"{m}/{d}"
+        else:
+            current_date_obj = now.date()
+            current_date_str = f"{now.month}/{now.day}"
+
+        # 3. Handle single-line entries like "x 12/31 Weigh in 194.3"
+        if in_weigh_in_parent:
+            inline_w = re.search(r'weigh in\s+(\d{2,3}(?:\.\d+)?)', stripped, re.IGNORECASE)
+            if inline_w:
+                entries.append({
+                    "date": current_date_str,
+                    "weight": inline_w.group(1),
+                    "sort_key": current_date_obj,
+                })
+                in_weigh_in_parent = False
+
+    entries.sort(key=lambda e: e["sort_key"], reverse=True)
+    return [{"date": e["date"], "weight": e["weight"]} for e in entries]
+
 def sort_tasks(tasks: list) -> list:
     """
     Sorts tasks by:
@@ -2978,12 +3132,22 @@ def index():
     social_stats = get_monthly_social_stats(str(TASK_FILE))
     now = datetime.now()
     data["today_iso"] = now.strftime("%Y-%m-%d")
-    data["today_label"] = now.strftime("%a %m/%d")  # e.g., "Tue 12/29"
+    data["today_label"] = now.strftime("%a %m/%d")
+    data["historical_weights"] = get_historical_weights(str(TASK_FILE))
     return render_template_string(
         HTML_TEMPLATE.replace("{% include 'board_partial.html' %}", PARTIAL_TEMPLATE), 
         data=data,
         social_stats=social_stats,
     )
+
+@app.route("/partial")
+def partial():
+    data = parse_tasks(str(TASK_FILE))
+    now = datetime.now()
+    data["today_iso"] = now.strftime("%Y-%m-%d")
+    data["today_label"] = now.strftime("%a %m/%d")
+    data["historical_weights"] = get_historical_weights(str(TASK_FILE))
+    return render_template_string(PARTIAL_TEMPLATE, data=data)
 
 @app.route("/add_task", methods=["POST"])
 def add_task():
@@ -3535,14 +3699,6 @@ def move_to_bottom():
 
     move_line_to_bottom(str(TASK_FILE), raw_line)
     return jsonify({"status": "ok"})
-
-@app.route("/partial")
-def partial():
-    data = parse_tasks(str(TASK_FILE))
-    now = datetime.now()
-    data["today_iso"] = now.strftime("%Y-%m-%d")
-    data["today_label"] = now.strftime("%a %m/%d")  # e.g., "Tue 12/29"
-    return render_template_string(PARTIAL_TEMPLATE, data=data)
 
 @app.route("/shift_task", methods=["POST"])
 def shift_task():

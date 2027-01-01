@@ -1055,9 +1055,17 @@ def uncomplete_task(file_path: str, completed_text: str) -> None:
             continue
 
         if in_done_section and restored_line is None:
+            def normalize_done_body(s: str) -> str:
+                s = re.sub(r'^(?:x\s*|✓\s*|[!*?]\s*)+', '', s).strip()
+                s = re.sub(r'^(?<!\d:)\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b(?!\:\d{2})\s*', '', s).strip()
+                return s.lower()
+
             candidate_body = re.sub(r'^(?:x\s*|✓\s*|[!*?]\s*)+', '', stripped).strip()
             target_body = re.sub(r'^(?:x\s*|✓\s*|[!*?]\s*)+', '', target_clean).strip()
-            if candidate_body.lower() == target_body.lower():
+            if (
+                candidate_body.lower() == target_body.lower()
+                or normalize_done_body(stripped) == normalize_done_body(target_clean)
+            ):
                 # Preserve original symbol if present in the # Done line
                 raw_no_x = re.sub(r'^(?:x\s*|✓\s*)+', '', stripped).strip()
                 if raw_no_x and raw_no_x[0] in "!*?":
